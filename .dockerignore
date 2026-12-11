@@ -1,0 +1,16 @@
+.venv
+.git
+.env
+.env.*
+!.env.example
+data
+models
+certs
+.logs
+.pytest_cache
+.pytest_data
+.hypothesis
+**/__pycache__
+neuronyx/static/dist
+docs/media
+tests

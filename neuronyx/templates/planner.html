@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block content %}
+<div class="grid min-h-full grid-cols-1 gap-3 xl:grid-cols-[360px_minmax(0,1fr)]">
+  <div class="space-y-3">
+    {% call ui.window("new plan", "~/planner", "route") %}
+    <div class="mb-3 grid grid-cols-5 gap-1" role="tablist" aria-label="Plan type">
+      {% for kind, label, icon_name in [("trip", "trip", "airplane-take-off"), ("business", "business", "briefcase"), ("code", "code", "source-code"), ("study", "study", "idea"), ("event", "event", "calendar")] %}
+      <button class="nyx-btn nyx-btn-sm flex-col !gap-0.5 !py-1.5" type="button" data-kind="{{ kind }}" role="tab">{{ icon(icon_name, 18, "3fb2ef") }}<span>{{ label }}</span></button>
+      {% endfor %}
+    </div>
+
+    <form class="space-y-2" data-form="trip">
+      <label class="block"><span class="nyx-label">plan a</span>
+        <select class="nyx-select" name="variant"><option value="trip">trip</option><option value="tour">guided tour / road trip</option></select></label>
+      <label class="block"><span class="nyx-label">destination *</span><input class="nyx-input" name="destination" maxlength="200" required placeholder="Kyoto, Japan"></label>
+      <div class="grid grid-cols-3 gap-2">
+        <label class="block"><span class="nyx-label">days</span><input class="nyx-input" type="number" name="days" min="1" max="30" value="3"></label>
+        <label class="block"><span class="nyx-label">travellers</span><input class="nyx-input" type="number" name="travelers" min="1" max="50" value="2"></label>
+        <label class="block"><span class="nyx-label">start</span><input class="nyx-input" type="date" name="start_date"></label>
+      </div>
+      <div class="grid grid-cols-[1fr_90px] gap-2">
+        <label class="block"><span class="nyx-label">budget</span><input class="nyx-input" name="budget" maxlength="40" placeholder="1500"></label>
+        <label class="block"><span class="nyx-label">currency</span><input class="nyx-input" name="currency" maxlength="8" value="USD"></label>
+      </div>
+      <div><span class="nyx-label">interests</span><div class="flex flex-wrap gap-1" data-chips="interests"
+           data-options="food,culture,nature,history,nightlife,shopping,adventure,relaxation,photography,architecture,museums,beaches"></div></div>
+      <label class="block"><span class="nyx-label">pace</span>
+        <select class="nyx-select" name="pace"><option>balanced</option><option>relaxed</option><option>packed</option></select></label>
+      <label class="block"><span class="nyx-label">notes</span><textarea class="nyx-textarea !min-h-16" name="notes" maxlength="2000" placeholder="vegetarian, travelling with a toddler&hellip;"></textarea></label>
+      <button class="nyx-btn nyx-btn-primary w-full" type="submit">{{ icon("treasure-map", 14, "06080c") }} plan it</button>
+    </form>
+
+    <form class="hidden space-y-2" data-form="business">
+      <label class="block"><span class="nyx-label">company / context</span><input class="nyx-input" name="company" maxlength="300" placeholder="a 6-person coffee roastery"></label>
+      <label class="block"><span class="nyx-label">problem *</span><textarea class="nyx-textarea" name="problem" maxlength="4000" required placeholder="online orders dropped 30% since March&hellip;"></textarea></label>
+      <label class="block"><span class="nyx-label">goal</span><input class="nyx-input" name="goal" maxlength="400"></label>
+      <label class="block"><span class="nyx-label">constraints</span><input class="nyx-input" name="constraints" maxlength="400" placeholder="budget, people, deadlines"></label>
+      <div class="grid grid-cols-2 gap-2">
+        <label class="block"><span class="nyx-label">budget</span><input class="nyx-input" name="budget" maxlength="60"></label>
+        <label class="block"><span class="nyx-label">timeline</span><input class="nyx-input" name="timeline" maxlength="60" placeholder="3 months"></label>
+      </div>
+      <button class="nyx-btn nyx-btn-primary w-full" type="submit">{{ icon("briefcase", 14, "06080c") }} analyse</button>
+    </form>
+
+    <form class="hidden space-y-2" data-form="code">
+      <label class="block"><span class="nyx-label">project name</span><input class="nyx-input" name="project" maxlength="120" placeholder="habit tracker"></label>
+      <label class="block"><span class="nyx-label">what should it do? *</span><textarea class="nyx-textarea" name="description" maxlength="4000" required></textarea></label>
+      <label class="block"><span class="nyx-label">target users</span><input class="nyx-input" name="users" maxlength="200"></label>
+      <label class="block"><span class="nyx-label">preferred stack</span><input class="nyx-input" name="stack" maxlength="200" placeholder="FastAPI + PostgreSQL"></label>
+      <label class="block"><span class="nyx-label">key features</span><input class="nyx-input" name="features" maxlength="600" placeholder="auth, reminders, charts"></label>
+      <p class="text-[11px] text-mute">Coding plans are routed to Qwen Coder (falls back to Gemma, then the cloud models).</p>
+      <button class="nyx-btn nyx-btn-primary w-full" type="submit">{{ icon("source-code", 14, "06080c") }} architect it</button>
+    </form>
+
+    <form class="hidden space-y-2" data-form="study">
+      <label class="block"><span class="nyx-label">subject *</span><input class="nyx-input" name="subject" maxlength="200" required placeholder="linear algebra"></label>
+      <div class="grid grid-cols-2 gap-2">
+        <label class="block"><span class="nyx-label">exam date</span><input class="nyx-input" type="date" name="exam_date"></label>
+        <label class="block"><span class="nyx-label">hours / day</span><input class="nyx-input" type="number" name="hours_per_day" min="0.5" max="16" step="0.5" value="2"></label>
+      </div>
+      <label class="block"><span class="nyx-label">current level</span><input class="nyx-input" name="level" maxlength="200" placeholder="beginner, rusty, revising"></label>
+      <label class="block"><span class="nyx-label">goals</span><textarea class="nyx-textarea !min-h-16" name="goals" maxlength="2000"></textarea></label>
+      <button class="nyx-btn nyx-btn-primary w-full" type="submit">{{ icon("idea", 14, "06080c") }} make a study plan</button>
+    </form>
+
+    <form class="hidden space-y-2" data-form="event">
+      <label class="block"><span class="nyx-label">event type *</span><input class="nyx-input" name="event_type" maxlength="120" required placeholder="30th birthday party"></label>
+      <div class="grid grid-cols-2 gap-2">
+        <label class="block"><span class="nyx-label">date</span><input class="nyx-input" type="date" name="date"></label>
+        <label class="block"><span class="nyx-label">guests</span><input class="nyx-input" type="number" name="guests" min="1" max="5000" value="20"></label>
+      </div>
+      <label class="block"><span class="nyx-label">budget</span><input class="nyx-input" name="budget" maxlength="60"></label>
+      <label class="block"><span class="nyx-label">venue preferences</span><input class="nyx-input" name="venue" maxlength="300"></label>
+      <label class="block"><span class="nyx-label">notes</span><textarea class="nyx-textarea !min-h-16" name="notes" maxlength="2000"></textarea></label>
+      <button class="nyx-btn nyx-btn-primary w-full" type="submit">{{ icon("calendar", 14, "06080c") }} plan the event</button>
+    </form>
+    {% endcall %}
+
+    {% call ui.window("history", "~/planner/plans", "activity-history") %}
+    <ul class="space-y-1 text-[12.5px]" id="plan-history"><li class="text-mute">loading&hellip;</li></ul>
+    {% endcall %}
+  </div>
+
+  <section class="nyx-window min-h-[70vh]">
+    <div class="nyx-titlebar">{{ icon("planner", 14, "3fb2ef") }}<span class="nyx-path">~/planner/out</span><span class="text-mute">&mdash;</span>
+      <span class="truncate" id="plan-title">no plan selected</span>
+      <span class="ml-auto flex items-center gap-1" id="plan-toolbar">
+        <span class="nyx-badge hidden" id="plan-status"></span>
+        <button class="nyx-btn nyx-btn-ghost nyx-btn-sm" type="button" id="plan-export" disabled>{{ icon("microsoft-word-2019", 13, style="color") }} export .docx</button>
+        <button class="nyx-btn nyx-btn-ghost nyx-btn-sm" type="button" id="plan-copy" disabled>{{ icon("copy", 13) }} copy</button>
+        <button class="nyx-btn nyx-btn-ghost nyx-btn-sm" type="button" id="plan-chat" disabled>{{ icon("chat", 13) }} discuss</button>
+        <button class="nyx-btn nyx-btn-ghost nyx-btn-sm" type="button" id="plan-delete" disabled>{{ icon("trash", 13) }}</button>
+      </span>
+    </div>
+    <div class="nyx-progress hidden" id="plan-progress"><span></span></div>
+    <div class="nyx-body">
+      <div class="nyx-md mx-auto max-w-3xl" id="plan-output">
+        <div class="nyx-empty">{{ icon("treasure-map", 40, "566373") }}<p>Fill in a form and the AI drafts a structured plan here.<br>It keeps working even if you close the tab &mdash; you&rsquo;ll find it in the history.</p></div>
+      </div>
+      <p class="mx-auto mt-4 max-w-3xl text-[10.5px] text-mute">Plans are AI-generated suggestions: verify prices, opening hours, visas, laws and technical details yourself. No liability.</p>
+    </div>
+  </section>
+</div>
+{{ ui.page_data(data) }}
+{% endblock %}

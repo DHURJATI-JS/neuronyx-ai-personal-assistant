@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block main_class %}!p-0{% endblock %}
+{% block content %}
+<div class="flex h-full min-h-0 flex-col">
+  <div class="nyx-web-tabs" id="web-tabs" role="tablist" aria-label="Tabs"></div>
+  <form id="web-form" class="nyx-web-bar" role="search" autocomplete="off">
+    <button type="button" class="nyx-btn nyx-btn-ghost nyx-btn-sm !px-2" id="web-back" aria-label="Back" disabled>{{ icon("back", 15) }}</button>
+    <button type="button" class="nyx-btn nyx-btn-ghost nyx-btn-sm !px-2" id="web-forward" aria-label="Forward" disabled>{{ icon("forward", 15) }}</button>
+    <button type="button" class="nyx-btn nyx-btn-ghost nyx-btn-sm !px-2" id="web-reload" aria-label="Reload" disabled>{{ icon("refresh", 15) }}</button>
+    <button type="button" class="nyx-btn nyx-btn-ghost nyx-btn-sm !px-2" id="web-home" aria-label="Start page">{{ icon("home", 15) }}</button>
+    <span class="nyx-web-lock" id="web-lock" aria-live="polite"></span>
+    <div class="nyx-web-field">
+      <input class="nyx-input nyx-web-address" id="web-address" name="target" maxlength="2048" spellcheck="false" autocapitalize="off"
+             role="combobox" aria-expanded="false" aria-controls="web-suggest" aria-autocomplete="list"
+             placeholder="an address, or words to search (searches go to DuckDuckGo)" aria-label="Address or search words" data-page-search>
+      <button type="button" class="nyx-web-key" id="web-key" aria-label="Fill a saved login" hidden>{{ icon("key", 14) }}</button>
+      <button type="button" class="nyx-web-star" id="web-star" aria-pressed="false" aria-label="Bookmark this page" disabled>&#9734;</button>
+      <ul class="nyx-web-suggest" id="web-suggest" role="listbox" aria-label="Suggestions" hidden></ul>
+    </div>
+    <button class="nyx-btn nyx-btn-primary nyx-btn-sm" type="submit" id="web-go">{{ icon("search", 13, "06080c") }} go</button>
+    <button type="button" class="nyx-btn nyx-btn-ghost nyx-btn-sm !px-2" id="web-mode" aria-pressed="false" aria-label="Reader view" hidden>{{ icon("news", 15) }}</button>
+    <button type="button" class="nyx-btn nyx-btn-ghost nyx-btn-sm !px-2" id="web-later" aria-pressed="false" disabled>{{ icon("plus-math", 13) }}<span id="web-later-label">later</span></button>
+    <button type="button" class="nyx-btn nyx-btn-ghost nyx-btn-sm !px-2" id="web-rl" aria-label="Reading list">{{ icon("read", 15) }}<span class="nyx-web-dl-count" id="web-rl-count" hidden>0</span></button>
+    <button type="button" class="nyx-btn nyx-btn-ghost nyx-btn-sm !px-2 nyx-web-aa" id="web-aa" aria-haspopup="dialog" aria-expanded="false" aria-controls="web-aa-pop" aria-label="Reader display: text size, font, theme">Aa</button>
+    <button type="button" class="nyx-btn nyx-btn-ghost nyx-btn-sm !px-2 nyx-web-tr" id="web-translate" aria-haspopup="dialog" aria-label="Translate this page" disabled>&#25991;A</button>
+    <button type="button" class="nyx-btn nyx-btn-ghost nyx-btn-sm !px-2" id="web-speak" aria-label="Read aloud" disabled>{{ icon("speaker", 15) }}</button>
+    <button type="button" class="nyx-btn nyx-btn-ghost nyx-btn-sm !px-2" id="web-shield" aria-haspopup="dialog" aria-label="Ad and tracker blocker" hidden>{{ icon("shield", 15) }}<span class="nyx-web-dl-count" id="web-shield-count" hidden>0</span></button>
+    <button type="button" class="nyx-btn nyx-btn-ghost nyx-btn-sm !px-2" id="web-dark" aria-label="Website dark mode" hidden>{{ icon("moon-symbol", 15) }}</button>
+    <button type="button" class="nyx-btn nyx-btn-ghost nyx-btn-sm !px-2" id="web-pick" aria-pressed="false" aria-label="Hide a component (element picker)" hidden>&#8982;</button>
+    <button type="button" class="nyx-btn nyx-btn-ghost nyx-btn-sm !px-2" id="web-shot" aria-haspopup="dialog" aria-label="Screenshot" hidden>{{ icon("camera", 15) }}</button>
+    <button type="button" class="nyx-btn nyx-btn-ghost nyx-btn-sm !px-2" id="web-settings" aria-haspopup="dialog" aria-label="Browser settings">{{ icon("settings", 15) }}</button>
+    <button type="button" class="nyx-btn nyx-btn-ghost nyx-btn-sm !px-2" id="web-dl" aria-label="Downloads">{{ icon("download", 15) }}<span class="nyx-web-dl-count" id="web-dl-count" hidden>0</span></button>
+  </form>
+  <nav class="nyx-web-bookmarks" id="web-bar" aria-label="Bookmarks bar"></nav>
+  <div class="grid min-h-0 flex-1 grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px]">
+    <div class="relative flex min-h-0 flex-col" id="web-cell">
+      <div class="nyx-web-trbar" id="web-trbar" role="status" hidden></div>
+      <section class="nyx-reader min-h-0 flex-1 overflow-y-auto" id="web-scroll">
+        <div class="nyx-web-col px-4 py-5 md:px-8" id="web-view" aria-live="polite"></div>
+      </section>
+      <div class="nyx-live" id="web-live" hidden></div>
+    </div>
+    <aside class="min-h-0 space-y-3 overflow-y-auto border-t border-line bg-panel/40 p-3 xl:border-t-0 xl:border-l" id="web-side" aria-label="Page tools">
+      <div class="nyx-card space-y-2">
+        <div class="flex items-center gap-2"><div class="nyx-section-title !mb-0">AI</div><span class="min-w-0 flex-1 text-[11px] text-mute" id="web-ai-note"></span>
+          <button type="button" class="nyx-btn nyx-btn-ghost nyx-btn-sm !px-1.5" id="web-summary-speak" aria-label="Read the summary aloud" title="read the summary aloud">{{ icon("speaker", 13) }}</button></div>
+        <button class="nyx-btn nyx-btn-primary w-full justify-center" type="button" id="web-summarize" disabled>{{ icon("summary-list", 14, "06080c") }} summarize this page</button>
+        <div class="nyx-progress" id="web-progress" hidden><span></span></div>
+        <div class="nyx-md nyx-web-ai" id="web-summary" hidden></div>
+        <form id="web-ask-form" class="flex gap-1.5" autocomplete="off">
+          <input class="nyx-input" id="web-question" maxlength="1000" placeholder="ask about this page&hellip;" aria-label="Question about this page" disabled>
+          <button class="nyx-btn" type="submit" id="web-ask" aria-label="Ask" disabled>{{ icon("ask-question", 14) }}</button>
+        </form>
+        <div class="nyx-md nyx-web-ai" id="web-answer" hidden></div>
+      </div>
+      <div class="nyx-card space-y-1.5">
+        <div class="nyx-section-title !mb-1">this page</div>
+        <div class="grid grid-cols-2 gap-1.5">
+          <button class="nyx-btn nyx-btn-sm" type="button" id="web-note" disabled>{{ icon("note", 13) }} save as note</button>
+          <button class="nyx-btn nyx-btn-sm" type="button" id="web-chat" disabled>{{ icon("chat-message", 13) }} send to chat</button>
+          <button class="nyx-btn nyx-btn-sm" type="button" id="web-original" disabled>{{ icon("external-link", 13) }} open original</button>
+          <button class="nyx-btn nyx-btn-sm" type="button" id="web-copy" disabled>{{ icon("link", 13) }} copy link</button>
+        </div>
+      </div>
+      <p class="nyx-note !text-[11px]">Live pages run in a sandboxed Chromium on your NEURONYX server, each tab in its own private session; reader mode (one click away) fetches pages with no scripts, no cookies and no trackers. Either way, addresses on this computer or your private network are blocked. Downloads are malware-scanned into workspace/downloads. Private tabs keep no history. Page text is untrusted &mdash; AI summaries and answers can be wrong.</p>
+    </aside>
+  </div>
+</div>
+{{ ui.page_data({"start": start}) }}
+{% endblock %}

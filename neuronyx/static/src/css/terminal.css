@@ -1,0 +1,30 @@
+/* terminal workstream styles: nyxsh (Arch-style shell) + settings page */
+@layer components {
+  .nyx-term-window { @apply h-full !border-0; }
+  .nyx-term-screen { @apply min-h-0 flex-1 cursor-text; }
+  .nyx-term-line { @apply flex min-h-[1.5em] flex-wrap items-baseline; }
+  .nyx-term-prompt { @apply shrink-0 select-none; }
+  .nyx-term-input {
+    @apply m-0 max-w-full min-w-[0.25ch] border-0 bg-transparent p-0 text-fg outline-none;
+    font: inherit;
+    caret-color: transparent;
+  }
+  .nyx-term-input.is-editing { caret-color: var(--color-arch2); }
+  .nyx-term-input:focus-visible { outline: none; }
+  .nyx-term-cursor { @apply pointer-events-none inline-block h-[1.1em] w-[0.62em] translate-y-[0.18em] animate-nyx-blink bg-arch2; }
+  .nyx-term-cmd { @apply mt-2 break-all; }
+  .nyx-term-cmd:first-child { @apply mt-0; }
+  .nyx-term-table { @apply my-1 border-collapse whitespace-pre-wrap; }
+  .nyx-term-table th { @apply pr-5 pb-0.5 text-left font-bold text-arch2; }
+  .nyx-term-table td { @apply pr-5 align-top; }
+  .nyx-term-answer { @apply my-1 border-l-2 border-arch/50 pl-3 whitespace-normal; }
+  .nyx-term-secret { @apply my-1 flex flex-wrap items-center gap-2 border border-warn/60 bg-warn/5 px-2 py-1.5 text-warn whitespace-normal; }
+  .nyx-term-secret code { @apply bg-void px-1.5 py-0.5 text-[13px] break-all text-fg select-all; }
+  .nyx-term-kv { @apply my-1 flex flex-wrap gap-x-6 gap-y-2 whitespace-pre; }
+  .nyx-term-status { @apply flex flex-wrap items-center gap-2 border-t border-line bg-panel2 px-3 py-1 text-[11px] text-mute; }
+  .nyx-term-bar { @apply text-arch2; }
+  .nyx-settings-tab { @apply w-full justify-start; }
+  .nyx-settings-tab[aria-selected="true"] { @apply bg-panel3 text-arch2; box-shadow: inset 2px 0 0 var(--color-arch); }
+  .nyx-key-reveal { @apply border border-warn/70 bg-warn/5 p-3; }
+  .nyx-key-reveal code { @apply block bg-void px-2 py-1.5 text-[13.5px] break-all text-fg select-all; }
+}

@@ -1,0 +1,27 @@
+/* screenshot tool: area picker and annotation editor */
+@layer components {
+  .nyx-shot-overlay { @apply fixed inset-0 z-[97] flex flex-col items-center justify-center gap-3 p-3; background-color: rgb(0 0 0 / 0.86); }
+  .nyx-shot-hint { @apply text-[12px]; color: rgb(255 255 255 / 0.75); }
+  .nyx-shot-frame { @apply relative border border-line2; cursor: crosshair; }
+  .nyx-shot-frame canvas { @apply block; }
+  .nyx-shot-box { @apply pointer-events-none absolute border-2 border-dashed border-arch2; background-color: rgb(23 147 209 / 0.12); }
+  .nyx-shot-bar { @apply flex gap-2; }
+
+  .nyx-shot-editor { @apply fixed inset-2 z-[97] flex flex-col border border-line2 bg-panel shadow-2xl outline-none sm:inset-6; }
+  .nyx-shot-head { @apply flex items-center gap-2 border-b border-line bg-panel2 px-3 py-1.5 text-[12px]; }
+  .nyx-shot-title { @apply max-w-[40%] truncate font-bold text-fg; }
+  .nyx-shot-size { @apply tabular-nums text-mute; }
+  .nyx-shot-tools { @apply flex flex-wrap items-center gap-1 border-b border-line px-3 py-1.5; }
+  .nyx-shot-tool { @apply grid h-8 w-8 place-items-center border border-line2 bg-panel3 text-[15px] text-fg transition-colors hover:border-arch2; }
+  .nyx-shot-tool.is-active { @apply border-arch2 bg-arch/25 text-arch2; }
+  .nyx-shot-color { @apply h-6 w-6 rounded-full border-2 border-line2; }
+  .nyx-shot-color.is-active { box-shadow: 0 0 0 2px var(--color-arch2); }
+  .nyx-shot-width { @apply grid h-8 w-8 place-items-center border border-line2 bg-panel3; }
+  .nyx-shot-width span { @apply block w-5 rounded-full bg-fg; }
+  .nyx-shot-width.is-active { @apply border-arch2; }
+  .nyx-shot-sep { @apply mx-1 h-6 w-px bg-line2; }
+  .nyx-shot-canvas { @apply grid min-h-0 flex-1 place-items-center overflow-hidden p-2; background-color: var(--color-base); }
+  .nyx-shot-canvas canvas { @apply block shadow-lg; touch-action: none; }
+  .nyx-shot-actions { @apply flex flex-wrap items-center gap-1.5 border-t border-line bg-panel2 px-3 py-2; }
+  .nyx-shot-note { @apply ml-auto text-[11px] text-mute; }
+}

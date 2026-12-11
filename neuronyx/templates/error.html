@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block title %}error {{ status }}{% endblock %}
+{% block content %}
+<div class="mx-auto mt-10 max-w-xl">
+  {% call ui.window("error " ~ status, "/var/log/nyx", "error") %}
+  <pre class="text-[12.5px] text-dim">[  {{ "%.6f" | format(status / 1000) }}] nyx: request failed with status <span class="text-bad">{{ status }}</span>
+[  {{ "%.6f" | format(status / 999) }}] nyx: {{ detail }}</pre>
+  <div class="mt-4 flex gap-2"><a class="nyx-btn" href="/">cd ~</a><button class="nyx-btn nyx-btn-ghost" type="button" data-action="back">cd -</button></div>
+  {% endcall %}
+</div>
+{% endblock %}

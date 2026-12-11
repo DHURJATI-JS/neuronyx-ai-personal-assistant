@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block main_class %}!p-0{% endblock %}
+{% block content %}
+<div class="grid h-full min-h-0 grid-cols-1 lg:grid-cols-[230px_minmax(0,1fr)] xl:grid-cols-[230px_minmax(0,1fr)_320px]">
+  <aside class="hidden min-h-0 flex-col border-r border-line bg-void/60 lg:flex" aria-label="Presentations">
+    <div class="flex items-center gap-2 border-b border-line p-2">
+      {{ icon("microsoft-powerpoint-2019", 20, style="color", alt="PowerPoint") }}<span class="font-bold">PowerPoint</span>
+      <button class="nyx-btn nyx-btn-sm ml-auto" id="file-new" type="button">+ new</button>
+    </div>
+    <ul id="file-list" class="min-h-0 flex-1 space-y-0.5 overflow-y-auto p-1 text-[12.5px]"></ul>
+  </aside>
+
+  <section class="flex min-h-0 flex-col">
+    <header class="flex flex-wrap items-center gap-2 border-b border-line bg-panel2/80 px-3 py-1.5">
+      <span class="text-arch2">~/office/slides/</span><strong id="file-name" class="truncate">no presentation open</strong>
+      <span class="nyx-badge" id="file-version" hidden></span>
+      <span class="ml-auto flex flex-wrap gap-1.5">
+        <button class="nyx-btn nyx-btn-sm nyx-btn-primary" id="slide-present" type="button" disabled>{{ icon("presentation", 13, "06080c") }} present</button>
+        <button class="nyx-btn nyx-btn-sm" id="slide-design" type="button" disabled>{{ icon("color-palette", 13) }} design</button>
+        <button class="nyx-btn nyx-btn-sm" id="slide-edit" type="button" disabled>{{ icon("edit", 13) }} edit slide</button>
+        <button class="nyx-btn nyx-btn-sm" id="slide-add" type="button" disabled>{{ icon("plus-math", 13) }} add slide</button>
+        <button class="nyx-btn nyx-btn-sm nyx-btn-ghost" id="slide-delete" type="button" disabled>{{ icon("trash", 13) }} delete slide</button>
+        <a class="nyx-btn nyx-btn-sm" id="file-download" href="#" download data-no-pjax hidden>{{ icon("download", 13) }} .pptx</a>
+      </span>
+    </header>
+    <div class="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[180px_minmax(0,1fr)]">
+      <ol class="hidden min-h-0 space-y-2 overflow-y-auto border-r border-line bg-void/40 p-2 md:block" id="thumbs" role="listbox" aria-label="Slides"></ol>
+      <div class="min-h-0 space-y-3 overflow-y-auto p-3 md:p-6" id="slide-stage">
+        <div id="slide-empty">{{ ui.empty("Pick a deck, start a blank one, or let the AI design one for you.", "presentation") }}</div>
+        <div id="slide-view" class="mx-auto max-w-[1000px]" hidden></div>
+        <div id="slide-notes" class="mx-auto max-w-[1000px] nyx-card text-[12.5px] text-dim" hidden></div>
+        <form id="slide-form" class="mx-auto max-w-[1000px] nyx-card space-y-2" hidden>
+          <label class="block"><span class="nyx-label">title</span><input class="nyx-input" name="title" maxlength="200" required></label>
+          <label class="block"><span class="nyx-label">bullets &mdash; one per line, indent with two spaces for a sub-point</span><textarea class="nyx-textarea" name="bullets" rows="7"></textarea></label>
+          <label class="block"><span class="nyx-label">speaker notes</span><textarea class="nyx-textarea !min-h-[70px]" name="notes" maxlength="4000"></textarea></label>
+          <div class="flex gap-2"><button class="nyx-btn nyx-btn-primary" type="submit">{{ icon("save", 13, "06080c") }} save version</button>
+            <button class="nyx-btn nyx-btn-ghost" type="button" id="slide-form-cancel">cancel</button></div>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  {% with kind="pptx", kind_label=".pptx", ai_placeholder="tighten slide 3 to three bullets and add a closing slide with next steps", gen_placeholder="a 6-slide pitch for a neighbourhood tool-library" %}
+  {% include "_office_side.html" %}
+  {% endwith %}
+</div>
+{{ ui.page_data({"file_id": file_id, "kind": kind}) }}
+{% endblock %}

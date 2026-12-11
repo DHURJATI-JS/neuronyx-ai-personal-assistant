@@ -1,0 +1,25 @@
+# Icons8 names verified to exist (HTTP 200) on img.icons8.com in the tinted "ios"/"ios-filled" styles.
+# tests/test_icons.py (live) re-checks every icon referenced by templates and JS against this list.
+activity-history add-file add-folder airplane-mode-on airplane-take-off alarm api-settings appointment-reminders
+artificial-intelligence attach audio-wave bar-chart bell bookmark bot brain briefcase bug calendar cancel chat
+chat-message checked checklist circled-play claude clock cloud code collapse combo-chart command-line compass
+console control-panel copy dashboard database delete-file delete-forever document documents download edit
+email-open error exit expand export face-id family file film-reel filter folder-invoices full-screen
+gender-neutral-user globe google-logo graph grid guest-male hdd headphones high-priority high-volume idea image
+import inbox info key lightning-bolt like line-chart lock logout-rounded logout-rounded-left map menu microphone
+money moon-symbol more music musical-notes mute network new-post next note oculus ok opened-folder paper-plane
+pause pie-chart pin planner play plus-math presentation previous processor recycle-bin redo refresh rename reply
+reply-arrow restore-page robot-2 rocket rotate-left route save scatter-plot search security-checked sent server
+settings shield shopping-cart sms sort sort-down sort-up source-code sparkling speaker speech-bubble star
+sticky-notes stop stop-squared suitcase sun synchronize table task todo-list trash treasure-map undo unlock
+upload user user-group-man-man user-male-circle video virtual-reality virus voice-presentation
+voice-recognition-scan warning-shield wave-lines wifi world-map xbox-menu
+# untinted styles: color/microsoft-word-2019 color/microsoft-excel-2019 color/microsoft-powerpoint-2019
+# color/linux fluency/robot-2 fluency/console fluency/virtual-reality 3d-fluency/robot-2
+paint-palette color-palette keyboard delete-row add-row add-column delete-column insert-table move-up move-down duplicate clone external-link link paint fill-color picture up-squared down-squared collapse-arrow expand-arrow width height
+erase
+camera
+visible
+back forward home ask-question news read summary-list
+delete-sign
+privacy

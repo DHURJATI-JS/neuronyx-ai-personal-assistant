@@ -1,0 +1,29 @@
+/* voice workstream styles: live talk, characters, immersive */
+@layer components {
+  .nyx-live-stage {
+    background:
+      radial-gradient(ellipse at 50% 42%, color-mix(in oklab, var(--color-arch) 10%, transparent) 0%, transparent 60%),
+      linear-gradient(180deg, var(--color-void) 0%, var(--color-base) 100%);
+  }
+  .nyx-live-mic {
+    @apply grid h-16 w-16 cursor-pointer place-items-center rounded-full border-2 border-arch2 bg-arch transition-transform select-none;
+    box-shadow: 0 0 0 6px color-mix(in oklab, var(--color-arch) 22%, transparent), 0 0 32px color-mix(in oklab, var(--color-arch2) 60%, transparent);
+  }
+  .nyx-live-mic:hover { transform: scale(1.05); }
+  .nyx-live-mic.is-live { @apply border-bad bg-bad; box-shadow: 0 0 0 6px color-mix(in oklab, var(--color-bad) 25%, transparent), 0 0 32px color-mix(in oklab, var(--color-bad) 55%, transparent); }
+  .nyx-live-mic.is-live:hover { transform: scale(0.97); }
+  .nyx-live-caption { text-shadow: 0 2px 18px #000, 0 0 2px #000; }
+  .nyx-live-pending { @apply animate-nyx-in; }
+  .nyx-live-log-user { @apply border-l-2 border-violet/70 pl-2 text-violet; }
+  .nyx-live-log-ai { @apply border-l-2 border-arch/70 pl-2 text-fg; }
+  .nyx-live-log-sys { @apply border-l-2 border-warn/60 pl-2 text-warn; }
+  .nyx-char-card { @apply relative flex flex-col gap-2 border border-line bg-panel2/80 p-3 transition-colors; }
+  .nyx-char-card:hover { @apply border-line2; }
+  .nyx-char-card.is-active { border-color: color-mix(in oklab, var(--color-arch) 70%, var(--color-line)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-arch) 40%, transparent); }
+  .nyx-char-photo { @apply grid aspect-square w-full place-items-center overflow-hidden border border-line2 bg-void text-3xl font-bold text-arch2; }
+  .nyx-char-photo img { @apply h-full w-full object-cover; }
+  .nyx-meter { @apply h-2 w-full overflow-hidden bg-line; }
+  .nyx-meter > span { @apply block h-full bg-ok transition-[width] duration-75; }
+  .nyx-xr-overlay { @apply pointer-events-none absolute inset-0 z-10 flex flex-col justify-between p-3; }
+  .nyx-xr-overlay > * { @apply pointer-events-auto; }
+}

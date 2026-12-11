@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}login{% endblock %}
+{% block body_class %}overflow-hidden{% endblock %}
+{% block shell %}
+<main id="app-main" data-page="login" class="relative z-10 grid min-h-dvh place-items-center p-4">
+  <div class="w-full max-w-[680px] animate-nyx-in">
+    <pre class="nyx-glow mb-4 overflow-hidden text-[10px] leading-[1.15] text-arch2 sm:text-[12px]" aria-label="NEURONYX">
+ _   _  _____  _   _  ____    ___   _   _ __   ____  __
+| \ | || ____|| | | ||  _ \  / _ \ | \ | |\ \ / /\ \/ /
+|  \| ||  _|  | | | || |_) || | | ||  \| | \ V /  \  /
+| |\  || |___ | |_| ||  _ &lt; | |_| || |\  |  | |   /  \
+|_| \_||_____| \___/ |_| \_\ \___/ |_| \_|  |_|  /_/\_\</pre>
+    <section class="nyx-window scanlines">
+      <div class="nyx-titlebar"><span class="nyx-path">/dev/tty1</span><span class="text-mute">&mdash;</span><span>NEURONYX 1.0.0 x86_64</span><span class="nyx-dots"><i></i><i></i><i></i></span></div>
+      <div class="nyx-body space-y-1 text-[13px]">
+        <p class="text-dim">NEURONYX // tty &mdash; neural companion kernel <span class="text-mute">(single-user mode)</span></p>
+        <p class="text-mute">Arch-style login. One user only &mdash; credentials live in your <span class="text-fg">.env</span>.</p>
+        <form id="login-form" class="mt-4 space-y-2" autocomplete="on" novalidate>
+          <input type="hidden" name="next" value="{{ next }}">
+          <label class="flex items-center gap-2">
+            <span class="w-[140px] shrink-0 text-ok">neuronyx login:</span>
+            <input class="nyx-input border-0 border-b bg-transparent px-1" name="username" autocomplete="username" required autofocus spellcheck="false" autocapitalize="off">
+          </label>
+          <label class="flex items-center gap-2">
+            <span class="w-[140px] shrink-0 text-ok">Password:</span>
+            <input class="nyx-input border-0 border-b bg-transparent px-1" type="password" name="password" autocomplete="current-password" required>
+          </label>
+          <p class="min-h-5 text-[12px] text-bad" id="login-error" role="alert"></p>
+          <div class="flex items-center gap-3">
+            <button class="nyx-btn nyx-btn-primary" type="submit">{{ icon("lock", 14, "06080c") }} authenticate</button>
+            <span class="text-[11px] text-mute">5 failed attempts &rarr; 15 min lockout</span>
+          </div>
+        </form>
+      </div>
+    </section>
+    <p class="mt-4 text-center text-[11px] text-mute">
+      Provided &ldquo;as is&rdquo; with no warranty and no liability &mdash; <a href="/legal">terms</a> &middot;
+      built by <a href="{{ author_github }}" target="_blank" rel="noopener noreferrer">{{ author_name }} (@{{ author_github.rstrip('/').split('/')[-1] }})</a> &middot;
+      <a href="https://icons8.com" target="_blank" rel="noopener noreferrer">Icons8</a>
+    </p>
+  </div>
+</main>
+{% endblock %}

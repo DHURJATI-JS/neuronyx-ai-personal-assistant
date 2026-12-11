@@ -1,0 +1,18 @@
+/* password manager */
+@layer components {
+  .nyx-vault { @apply fixed inset-x-2 top-12 bottom-6 z-[94] mx-auto flex max-w-3xl flex-col border border-line2 bg-panel shadow-2xl outline-none; }
+  .nyx-vault-head { @apply flex flex-wrap items-center gap-2 border-b border-line bg-panel2 px-3 py-2; }
+  .nyx-vault-title { @apply font-bold text-arch2; }
+  .nyx-vault-note { @apply text-[11px] text-mute; }
+  .nyx-vault-body { @apply min-h-0 flex-1 space-y-3 overflow-y-auto p-3 text-[13px]; }
+  .nyx-vault-list { @apply space-y-1; }
+  .nyx-vault-row { @apply flex items-center gap-1 border border-line bg-panel2/60 px-2 py-1.5; }
+  .nyx-vault-row.is-broken { @apply border-bad/60 text-bad; }
+  .nyx-vault-editor { @apply border border-line2 bg-panel2/70 p-3; }
+  .nyx-vault-tools { @apply flex flex-wrap items-center gap-1.5 border-t border-line pt-3; }
+  .nyx-vault-meter { @apply inline-flex items-center gap-2 text-[11px] text-dim; }
+  .nyx-vault-meter i { @apply block h-1.5 w-24 bg-line2; }
+  .nyx-vault-meter.s0 i, .nyx-vault-meter.s1 i { background-color: var(--color-bad); }
+  .nyx-vault-meter.s2 i { background-color: var(--color-warn); }
+  .nyx-vault-meter.s3 i, .nyx-vault-meter.s4 i { background-color: var(--color-ok); }
+}

@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block content %}
+<div class="grid grid-cols-1 gap-3 2xl:grid-cols-[minmax(0,1fr)_460px]">
+  {% call ui.window("companions — personas, faces & voices", "~/characters", "user-group-man-man") %}
+  <div class="mb-3 flex flex-wrap items-center gap-2">
+    <p class="max-w-2xl text-[12px] text-dim">Each character has its own personality (used as the AI's system persona), photo and voice.
+      Without a voice sample a character speaks with Kokoro &mdash; the default is the soft female voice <span class="text-arch2">{{ default_voice }}</span>.</p>
+    <button class="nyx-btn nyx-btn-primary ml-auto" type="button" id="char-new">{{ icon("plus-math", 14, "06080c") }} new character</button>
+  </div>
+  <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3" id="char-grid" aria-live="polite"><p class="text-mute">loading&hellip;</p></div>
+  {% endcall %}
+
+  {% call ui.window("editor", "~/characters/edit", "edit", id="char-editor-window") %}
+  <form id="char-form" class="space-y-3" novalidate>
+    <p class="text-[12px] text-dim" id="char-form-title">Create a new companion.</p>
+    <label class="block"><span class="nyx-label">name</span>
+      <input class="nyx-input" name="name" maxlength="80" required placeholder="e.g. Aria"></label>
+    <label class="block"><span class="nyx-label">persona &mdash; personality &amp; behaviour (system prompt)</span>
+      <textarea class="nyx-textarea" name="persona" maxlength="6000" rows="6"
+        placeholder="You are Aria, a cheerful travel-loving companion. You speak warmly, love puns, encourage the user to take breaks and you remember their goals&hellip;"></textarea></label>
+    <label class="block"><span class="nyx-label">greeting</span>
+      <input class="nyx-input" name="greeting" maxlength="1000" placeholder="Hey you! Ready for an adventure?"></label>
+
+    <div class="grid grid-cols-[96px_minmax(0,1fr)] gap-3">
+      <div class="nyx-char-photo h-24 w-24" id="char-photo-preview" aria-hidden="true">?</div>
+      <div class="space-y-1.5">
+        <span class="nyx-label">photo (png, jpg, webp, gif &middot; max 12 MB)</span>
+        <input class="block w-full text-[12px] text-dim file:mr-2 file:border file:border-line2 file:bg-panel3 file:px-2 file:py-1 file:text-fg" type="file" name="photo" id="char-photo" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" aria-label="Photo">
+        <label class="hidden items-center gap-1.5 text-[11.5px] text-dim" id="char-photo-remove-wrap"><input type="checkbox" class="nyx-check" name="remove_photo"> remove current photo</label>
+        <p class="text-[11px] text-mute">Re-encoded on the server; EXIF/GPS metadata is stripped.</p>
+      </div>
+    </div>
+
+    <fieldset class="space-y-2 border border-line p-2.5">
+      <legend class="px-1 text-[11px] tracking-wider text-dim uppercase">voice sample &middot; {{ (voice_min + 0.5) | int }}&ndash;{{ (voice_max - 0.5) | int }} seconds</legend>
+      <p class="text-[11.5px] text-dim">Record yourself (or a voice you have permission to use) reading:
+        <em class="text-fg">&ldquo;Hi! This is my voice. I'm recording a short sample so my companion can talk to me in a voice I love.&rdquo;</em></p>
+      <div class="flex flex-wrap items-center gap-2">
+        <button class="nyx-btn" type="button" id="char-record">{{ icon("microphone", 14) }} <span>record</span></button>
+        <label class="nyx-btn cursor-pointer">{{ icon("upload", 14) }} upload audio
+          <input class="sr-only" type="file" id="char-voice-file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.webm,.flac" aria-label="Upload a voice sample"></label>
+        <span class="tabular-nums text-[12px] text-dim" id="char-rec-time">0.0 s</span>
+      </div>
+      <div class="nyx-meter" aria-hidden="true"><span id="char-meter"></span></div>
+      <audio class="hidden w-full" id="char-voice-preview" controls preload="none"></audio>
+      <p class="min-h-4 text-[11.5px]" id="char-voice-status" role="status"></p>
+      <label class="hidden items-center gap-1.5 text-[11.5px] text-dim" id="char-voice-remove-wrap"><input type="checkbox" class="nyx-check" name="remove_voice"> remove current voice (fall back to Kokoro)</label>
+    </fieldset>
+
+    <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+      <label class="block sm:col-span-2"><span class="nyx-label">fallback / default voice (Kokoro)</span>
+        <select class="nyx-select" name="kokoro_voice" id="char-kokoro" aria-label="Kokoro voice"><option value="{{ default_voice }}">{{ default_voice }}</option></select></label>
+      <label class="block"><span class="nyx-label">accent</span>
+        <input class="nyx-input !h-[34px] !p-0.5" type="color" name="accent" value="#1793d1" aria-label="Accent colour"></label>
+    </div>
+    <label class="block"><span class="nyx-label">speaking rate <span class="text-arch2" id="char-rate-label">1.00</span>&times;</span>
+      <input class="nyx-range" type="range" name="speech_rate" min="0.6" max="1.5" step="0.05" value="1" aria-label="Speaking rate"></label>
+
+    {{ ui.liability("voice") }}
+    <label class="flex items-start gap-2 text-[12px]"><input type="checkbox" class="nyx-check mt-0.5" name="consent">
+      I own this photo and voice, or I have the person's explicit, informed consent to use them. I accept full responsibility for this character.</label>
+
+    <div class="flex flex-wrap gap-2">
+      <button class="nyx-btn nyx-btn-primary" type="submit" id="char-save">{{ icon("save", 14, "06080c") }} save character</button>
+      <button class="nyx-btn nyx-btn-ghost" type="button" id="char-reset">reset</button>
+    </div>
+  </form>
+  {% endcall %}
+</div>
+{{ ui.page_data({"voice_min": voice_min, "voice_max": voice_max, "default_voice": default_voice}) }}
+{% endblock %}

@@ -1,0 +1,51 @@
+/* shared UI: right-click menus, keyboard shortcut chips and the "?" shortcut sheet */
+@layer components {
+  .nyx-menu {
+    @apply fixed z-[90] min-w-[210px] max-w-[320px] border border-line2 bg-panel2/95 py-1 text-[12.5px] text-fg shadow-2xl backdrop-blur-md;
+    max-height: calc(100vh - 12px);
+    overflow-y: auto;
+    animation: nyx-in 0.12s ease-out both;
+    outline: none;
+  }
+  .nyx-menu-title { @apply truncate border-b border-line px-3 pt-1 pb-1.5 text-[11px] text-arch2; }
+  .nyx-menu-head { @apply px-3 pt-2 pb-1 text-[10.5px] tracking-wide text-mute uppercase; }
+  .nyx-menu-sep { @apply my-1 border-t border-line; }
+  .nyx-menu-item {
+    @apply flex w-full cursor-pointer items-center gap-2.5 border-0 bg-transparent px-3 py-1.5 text-left text-fg;
+    font: inherit;
+  }
+  .nyx-menu-item:hover, .nyx-menu-item:focus-visible, .nyx-menu-item:focus { @apply bg-arch/20 text-fg outline-none; }
+  .nyx-menu-item[aria-disabled="true"] { @apply cursor-default opacity-40; }
+  .nyx-menu-item[aria-disabled="true"]:hover { @apply bg-transparent; }
+  .nyx-menu-item.is-danger { @apply text-bad; }
+  .nyx-menu-item.is-danger:hover, .nyx-menu-item.is-danger:focus { @apply bg-bad/15 text-bad; }
+  .nyx-menu-icon { @apply flex h-4 w-4 flex-none items-center justify-center text-[11px] text-arch2; }
+  .nyx-menu-label { @apply min-w-0 flex-1 truncate; }
+  .nyx-menu-hint { @apply ml-4 flex-none text-[10.5px] text-mute; }
+  .nyx-more { @apply px-2 leading-none tracking-widest; }
+
+  .nyx-kbd {
+    @apply inline-flex min-w-[1.6em] items-center justify-center border border-line2 border-b-2 bg-panel3 px-1.5 py-px text-[11px] leading-[1.35] text-fg;
+    font-family: var(--font-mono);
+  }
+  .nyx-kbd-group { @apply inline-flex flex-wrap items-center gap-0.5; }
+  .nyx-keys-sheet { @apply max-h-[65vh] overflow-y-auto pr-1; }
+  .nyx-keys-title { @apply mt-3 mb-1.5 border-b border-line pb-1 text-[11.5px] tracking-wide text-arch2 uppercase first:mt-0; }
+  .nyx-keys-grid { @apply grid grid-cols-[minmax(150px,auto)_1fr] items-center gap-x-4 gap-y-1.5 text-[12.5px]; }
+  .nyx-keys-label { @apply text-dim; }
+
+  /* "⋯" buttons on list rows: shown on hover / keyboard focus, always on touch screens and the Quest browser */
+  .nyx-row-more { @apply absolute top-1/2 right-1 -translate-y-1/2 opacity-0 transition-opacity; padding: 0.125rem 0.375rem !important; }
+  .group:hover .nyx-row-more, .group:focus-within .nyx-row-more, .nyx-row-more:focus-visible, .nyx-row-more[aria-expanded="true"] { @apply opacity-100; }
+  @media (hover: none) { .nyx-row-more { @apply opacity-100; } }
+  .nyx-more-inline { @apply opacity-60 hover:opacity-100; padding-left: 0.375rem !important; padding-right: 0.375rem !important; }
+
+  /* keyboard-navigable rows (files, jobs) */
+  .nyx-table tr[tabindex]:focus-visible, li[tabindex].nyx-row:focus-visible { @apply bg-arch/10; outline: 1px solid var(--color-arch); outline-offset: -1px; }
+
+  /* Ctrl+K jump box */
+  .nyx-switcher { align-self: start; margin-top: 12vh; }
+  .nyx-switch-list { @apply mt-2 max-h-[52vh] overflow-y-auto; }
+  .nyx-switch-item { @apply flex cursor-pointer items-center gap-2.5 border-l-2 border-transparent px-2 py-1.5 text-[12.5px] text-dim; }
+  .nyx-switch-item.is-selected { @apply border-arch bg-arch/15 text-fg; }
+}

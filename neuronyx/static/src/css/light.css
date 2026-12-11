@@ -1,0 +1,239 @@
+/* Light mode ("paper terminal") and the theme switch.
+   <html data-theme="dark|light|system"> is rendered by the server from the nyx_theme cookie (no flash,
+   no inline script); js/theme.js switches it live. "system" follows prefers-color-scheme.
+
+   Variants (one source of truth for "light" and "system on a light OS"):
+   - light-root: the <html> element while light is in effect -> palette variables, color-scheme.
+   - light:      any element on a light page except inside [data-theme="dark"] (the VR page stays dark).
+                 Adds (0,2,0) specificity so these overrides beat the component rules they patch even
+                 though this file is imported before app.css's own rules; utilities still win because
+                 they live in a later cascade layer. */
+@custom-variant light-root {
+  &[data-theme="light"] {
+    @slot;
+  }
+  @media (prefers-color-scheme: light) {
+    &[data-theme="system"] {
+      @slot;
+    }
+  }
+}
+@custom-variant light {
+  &:is([data-theme="light"] *):not([data-theme="dark"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: light) {
+    &:is([data-theme="system"] *):not([data-theme="dark"] *) {
+      @slot;
+    }
+  }
+}
+
+@layer base {
+  /* ------------------------------------------------------------ palette */
+  :root {
+    --nyx-chart-ref: #e76624;
+    @variant light-root {
+      color-scheme: light;
+      --color-void: #ffffff;   /* inputs, top bar, sidebar, code, text on accent buttons */
+      --color-base: #eef1f4;   /* page */
+      --color-panel: #f8f9fb;  /* windows */
+      --color-panel2: #f0f3f6; /* title bars, cards */
+      --color-panel3: #e4e9ef; /* buttons, active rows */
+      --color-line: #d8dee6;
+      --color-line2: #c0c9d4;
+      --color-arch: #0f74ad;   /* white text on it 5.1:1 */
+      --color-arch2: #0a6399;  /* links / headings 6.1:1 on panel */
+      --color-arch3: #08507d;
+      --color-cyan: #086a7c;
+      --color-ok: #1a7f37;
+      --color-warn: #8a5c00;
+      --color-bad: #c9252d;
+      --color-violet: #6e40c9;
+      --color-pink: #b8327f;
+      --color-fg: #1a222d;     /* body text ~15:1 */
+      --color-dim: #485566;    /* secondary text 6.7:1 on the page */
+      --color-mute: #5e6a7b;   /* hints 4.8:1 on the page */
+      --nyx-chart-ref: #c2521b;
+    }
+  }
+
+  /* regions that must stay dark on a light page (the immersive / VR scene overlay). Keep in sync with
+     the @theme block in app.css. */
+  [data-theme="dark"]:not(:root) {
+    color-scheme: dark;
+    color: var(--color-fg);
+    --color-void: #06080c;
+    --color-base: #0a0e13;
+    --color-panel: #0e131a;
+    --color-panel2: #121923;
+    --color-panel3: #17202c;
+    --color-line: #1c2632;
+    --color-line2: #283545;
+    --color-arch: #1793d1;
+    --color-arch2: #3fb2ef;
+    --color-arch3: #0e6a99;
+    --color-cyan: #34d6e8;
+    --color-ok: #3fb950;
+    --color-warn: #e3b341;
+    --color-bad: #f85149;
+    --color-violet: #a78bfa;
+    --color-pink: #f472b6;
+    --color-fg: #d4dbe4;
+    --color-dim: #8b98a8;
+    --color-mute: #566373;
+    --nyx-chart-ref: #e76624;
+  }
+
+  [data-theme="light"] ::selection {
+    background: color-mix(in oklab, var(--color-arch) 24%, transparent);
+    color: var(--color-fg);
+  }
+  @media (prefers-color-scheme: light) {
+    [data-theme="system"] ::selection {
+      background: color-mix(in oklab, var(--color-arch) 24%, transparent);
+      color: var(--color-fg);
+    }
+  }
+}
+
+@layer components {
+  /* ------------------------------------------------------ theme switch */
+  .nyx-theme-btn .nyx-ti { display: none; }
+  :root:not([data-theme]) .nyx-theme-btn .nyx-ti-dark,
+  :root[data-theme="dark"] .nyx-theme-btn .nyx-ti-dark,
+  :root[data-theme="light"] .nyx-theme-btn .nyx-ti-light,
+  :root[data-theme="system"] .nyx-theme-btn .nyx-ti-system { display: block; }
+
+  /* settings > appearance: three cards with a miniature of each theme */
+  .nyx-theme-card {
+    @apply relative flex cursor-pointer flex-col gap-1.5 border border-line2 bg-panel2/80 p-3 transition-colors hover:border-arch;
+  }
+  .nyx-theme-card:has(input:checked) { border-color: var(--color-arch); box-shadow: inset 0 0 0 1px var(--color-arch); }
+  .nyx-theme-card:has(input:focus-visible) { outline: 1px solid var(--color-arch2); outline-offset: 2px; }
+  /* (0,2,0)+ so it beats .nyx-badge's inline-flex from app.css, which comes later in this layer */
+  .nyx-theme-card .nyx-theme-current { display: none; }
+  .nyx-theme-card:has(input:checked) .nyx-theme-current { display: inline-flex; }
+  .nyx-theme-swatch {
+    display: grid;
+    grid-template-columns: 26% 1fr;
+    grid-template-rows: 20% 1fr;
+    height: 4.5rem;
+    overflow: hidden;
+    border: 1px solid;
+  }
+  .nyx-theme-swatch i { display: block; }
+  .nyx-theme-swatch i:nth-child(1) { grid-column: 1 / -1; }
+  .nyx-theme-swatch i:nth-child(3) { margin: 7px; }
+  .nyx-theme-swatch-dark { background: #0a0e13; border-color: #283545; }
+  .nyx-theme-swatch-dark i:nth-child(1) { background: #06080c; border-bottom: 1px solid #1c2632; }
+  .nyx-theme-swatch-dark i:nth-child(2) { background: #06080c; border-right: 1px solid #1c2632; }
+  .nyx-theme-swatch-dark i:nth-child(3) { background: #0e131a; border: 1px solid #283545; box-shadow: inset 0 3px 0 #1793d1; }
+  .nyx-theme-swatch-light { background: #eef1f4; border-color: #c0c9d4; }
+  .nyx-theme-swatch-light i:nth-child(1) { background: #ffffff; border-bottom: 1px solid #d8dee6; }
+  .nyx-theme-swatch-light i:nth-child(2) { background: #ffffff; border-right: 1px solid #d8dee6; }
+  .nyx-theme-swatch-light i:nth-child(3) { background: #f8f9fb; border: 1px solid #c0c9d4; box-shadow: inset 0 3px 0 #0f74ad; }
+  .nyx-theme-swatch-system { background: linear-gradient(135deg, #eef1f4 0 50%, #0a0e13 50% 100%); border-color: #6b7889; }
+  .nyx-theme-swatch-system i:nth-child(1) { background: linear-gradient(90deg, #ffffff 0 50%, #06080c 50% 100%); }
+  .nyx-theme-swatch-system i:nth-child(2) { background: #ffffff; border-right: 1px solid #d8dee6; }
+  .nyx-theme-swatch-system i:nth-child(3) {
+    background: linear-gradient(135deg, #f8f9fb 0 50%, #0e131a 50% 100%);
+    border: 1px solid #6b7889;
+    box-shadow: inset 0 3px 0 #1793d1;
+  }
+
+  /* ------------------------------------------------- light-mode patches */
+  .nyx-window {
+    @variant light {
+      box-shadow: 0 1px 0 rgb(255 255 255 / 0.8) inset, 0 1px 2px rgb(16 24 40 / 0.06), 0 16px 38px -26px rgb(16 24 40 / 0.4);
+    }
+  }
+  .nyx-glow {
+    @variant light {
+      text-shadow: none;
+    }
+  }
+  .nyx-warning-red {
+    @variant light {
+      color: #8c1d18;
+      background-color: #fdf0ef;
+    }
+  }
+  .nyx-note, .nyx-term-secret, .nyx-key-reveal {
+    @variant light {
+      background-color: #fbf6ea;
+    }
+  }
+  .nyx-backdrop {
+    @variant light {
+      background-color: rgb(15 23 42 / 0.32);
+    }
+  }
+  .nyx-toast, .nyx-popup .nyx-window {
+    @variant light {
+      box-shadow: inset 3px 0 0 var(--color-arch), 0 10px 30px -12px rgb(16 24 40 / 0.35);
+    }
+  }
+  .nyx-toast.is-ok { @variant light { box-shadow: inset 3px 0 0 var(--color-ok), 0 10px 30px -12px rgb(16 24 40 / 0.35); } }
+  .nyx-toast.is-bad { @variant light { box-shadow: inset 3px 0 0 var(--color-bad), 0 10px 30px -12px rgb(16 24 40 / 0.35); } }
+  .nyx-toast.is-warn { @variant light { box-shadow: inset 3px 0 0 var(--color-warn), 0 10px 30px -12px rgb(16 24 40 / 0.35); } }
+  .nyx-md pre {
+    @variant light {
+      background-color: #f6f8fa;
+    }
+  }
+  .nyx-live-caption {
+    @variant light {
+      text-shadow: 0 1px 14px rgb(255 255 255 / 0.95), 0 0 2px rgb(255 255 255 / 0.9);
+    }
+  }
+  /* Word "paper" keeps the document's colours; on a light desk it needs an edge to read as a page */
+  .nyx-paper {
+    @variant light {
+      box-shadow: 0 0 0 1px #d3dbe4, 0 2px 4px rgb(16 24 40 / 0.06), 0 24px 48px -28px rgb(16 24 40 / 0.45);
+    }
+  }
+
+  /* code tokens tuned for a light background (the Word paper keeps its own, more specific ones) */
+  .tok-k { @variant light { color: #8250df; } }
+  .tok-s { @variant light { color: #116329; } }
+  .tok-n { @variant light { color: #953800; } }
+  .tok-c { @variant light { color: #6e7781; } }
+  .tok-f { @variant light { color: #0550ae; } }
+
+  /* Icons8 PNGs are tinted through their URL colour, picked for a dark background. Re-ink the
+     monochrome ones on light pages; the near-black ones sit on accent buttons and turn white. */
+  img[src*="img.icons8.com"][src*="/c9d1d9/"], img[src*="img.icons8.com"][src*="/d4dbe4/"] {
+    @variant light { filter: brightness(0.24); }
+  }
+  img[src*="img.icons8.com"][src*="/8b98a8/"] { @variant light { filter: brightness(0.52); } }
+  img[src*="img.icons8.com"][src*="/3fb2ef/"] { @variant light { filter: brightness(0.62); } }
+  img[src*="img.icons8.com"][src*="/1793d1/"] { @variant light { filter: brightness(0.82); } }
+  img[src*="img.icons8.com"][src*="/34d6e8/"] { @variant light { filter: brightness(0.5); } }
+  img[src*="img.icons8.com"][src*="/e3b341/"] { @variant light { filter: brightness(0.6); } }
+  img[src*="img.icons8.com"][src*="/3fb950/"] { @variant light { filter: brightness(0.66); } }
+  img[src*="img.icons8.com"][src*="/f85149/"] { @variant light { filter: brightness(0.8); } }
+  img[src*="img.icons8.com"][src*="/a78bfa/"] { @variant light { filter: brightness(0.66); } }
+  img[src*="img.icons8.com"][src*="/f472b6/"] { @variant light { filter: brightness(0.72); } }
+  img[src*="img.icons8.com"][src*="/06080c/"] { @variant light { filter: invert(1); } }
+}
+
+@layer utilities {
+  .text-shadow-arch {
+    @variant light {
+      text-shadow: none;
+    }
+  }
+  .scanlines::after {
+    @variant light {
+      background: repeating-linear-gradient(to bottom, transparent 0 2px, rgb(16 24 40 / 0.04) 2px 3px);
+    }
+  }
+}
+
+/* app.css sets this unlayered, so the override must be unlayered too */
+#nyx-ambient {
+  @variant light {
+    opacity: 0.42;
+  }
+}

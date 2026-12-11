@@ -1,0 +1,36 @@
+# runtime data (the AI sandbox, uploads, recycle bin, quarantine)
+data/
+!data/.keep
+models/
+certs/
+*.pem
+*.key
+
+# secrets
+.env
+.env.*
+!.env.example
+
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.hypothesis/
+*.egg-info/
+build/
+dist-py/
+
+# built assets (scripts/build_assets.py; the launchers and the Dockerfile build them)
+neuronyx/static/dist/
+
+# tooling
+.tailwind/
+node_modules/
+test-results/
+playwright-report/
+.coverage
+htmlcov/
+.logs/
+.pytest_data/
+.demo_data/

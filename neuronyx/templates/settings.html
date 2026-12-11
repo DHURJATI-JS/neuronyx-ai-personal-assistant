@@ -1,0 +1,219 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block content %}
+<div class="grid gap-3 lg:grid-cols-[210px_minmax(0,1fr)]">
+  <nav class="nyx-card flex flex-row flex-wrap gap-1 p-2 lg:flex-col lg:self-start" role="tablist" aria-label="Settings sections" id="settings-tabs">
+    {% for key, label, icon_name in [
+      ("system", "System", "server"),
+      ("apikeys", "API keys", "key"),
+      ("models", "Models & routing", "artificial-intelligence"),
+      ("memory", "Memory", "brain"),
+      ("security", "Security", "shield"),
+      ("appearance", "Appearance", "paint-palette"),
+      ("about", "About", "info"),
+    ] %}
+    <button class="nyx-nav nyx-settings-tab" type="button" role="tab" id="tab-{{ key }}" data-tab="{{ key }}" aria-controls="panel-{{ key }}" aria-selected="false">
+      {{ icon(icon_name, 16, "8b98a8") }}<span>{{ label }}</span>
+    </button>
+    {% endfor %}
+  </nav>
+
+  <div class="min-w-0">
+    {# ---------------------------------------------------------------- system #}
+    <section class="space-y-3" id="panel-system" data-panel="system" role="tabpanel" aria-labelledby="tab-system" hidden>
+      {% call ui.window("systemctl status --all", "/sys", "server") %}
+      <div class="mb-2 flex flex-wrap items-center gap-2">
+        <button class="nyx-btn nyx-btn-sm" type="button" id="sys-refresh">{{ icon("refresh", 13) }} refresh</button>
+        <span class="text-[11px] text-mute" id="sys-updated"></span>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="nyx-table"><thead><tr><th>unit</th><th>state</th><th>detail</th></tr></thead><tbody id="sys-units"><tr><td colspan="3" class="text-mute">probing&hellip;</td></tr></tbody></table>
+      </div>
+      <div class="mt-3 grid gap-2 text-[12px] md:grid-cols-3" id="sys-summary"></div>
+      {% endcall %}
+
+      {% call ui.window("parallel self-test", "/proc/selftest", "activity-history") %}
+      <p class="mb-3 text-[12px] text-dim">Spawns sleeping background jobs on the worker pool. With N workers, N jobs of S seconds finish in about S seconds
+        instead of N&times;S. Jobs are durable: close this tab and they still finish (see <a href="/jobs">htop</a>).</p>
+      <form class="flex flex-wrap items-end gap-3" id="selftest-form">
+        <label class="block"><span class="nyx-label">jobs</span><input class="nyx-input !w-24" type="number" name="count" min="1" max="16" value="6"></label>
+        <label class="block"><span class="nyx-label">seconds each</span><input class="nyx-input !w-28" type="number" name="seconds" min="0.1" max="10" step="0.1" value="2"></label>
+        <label class="flex items-center gap-2 pb-2 text-[12px] text-dim"><input class="nyx-check" type="checkbox" name="fail"> fail the first attempt (exercise retries)</label>
+        <button class="nyx-btn nyx-btn-primary" type="submit">{{ icon("lightning-bolt", 14, "06080c") }} run self-test</button>
+      </form>
+      <div class="mt-3 space-y-1.5" id="selftest-rows"></div>
+      <p class="mt-2 text-[12px]" id="selftest-summary"></p>
+      {% endcall %}
+    </section>
+
+    {# --------------------------------------------------------------- api keys #}
+    <section class="space-y-3" id="panel-apikeys" data-panel="apikeys" role="tabpanel" aria-labelledby="tab-apikeys" hidden>
+      {% call ui.window("API keys — chat with the agent from any app", "~/.config/nyx/keys", "key") %}
+      <p class="mb-3 text-[12.5px] text-dim">Create a key to talk to NYX from scripts, other apps or devices on your network through the
+        OpenAI-compatible endpoint. Keys are stored only as an HMAC hash &mdash; the full key is shown <strong class="text-warn">once</strong>.</p>
+      <form class="flex flex-wrap gap-2" id="key-form">
+        <input class="nyx-input max-w-sm" name="name" placeholder="key name, e.g. laptop-script" maxlength="80" required aria-label="Key name">
+        <button class="nyx-btn nyx-btn-primary" type="submit">{{ icon("plus-math", 14, "06080c") }} create API key</button>
+      </form>
+      <div class="nyx-key-reveal mt-3 space-y-2" id="key-reveal" hidden></div>
+      <div class="mt-3 overflow-x-auto">
+        <table class="nyx-table"><thead><tr><th>name</th><th>key</th><th>requests</th><th>last used</th><th>created</th><th>status</th><th></th></tr></thead>
+          <tbody id="key-rows"><tr><td colspan="7" class="text-mute">loading&hellip;</td></tr></tbody></table>
+      </div>
+      {% endcall %}
+
+      {% call ui.window("usage", "~/.config/nyx/usage", "code") %}
+      <div class="space-y-3 text-[12.5px]">
+        <p class="text-dim">Base URL <code id="api-base">/v1</code> &middot; send <code>Authorization: Bearer nyx_&hellip;</code></p>
+        <table class="nyx-table">
+          <thead><tr><th>model</th><th>what it does</th></tr></thead>
+          <tbody>
+            <tr><td><code>neuronyx-agent</code></td><td>the companion: active character persona + long-term memory + smart routing; the exchange is saved and searchable</td></tr>
+            <tr><td><code>neuronyx-auto</code></td><td>smart gateway only: coding requests &rarr; Qwen3 Coder, everything else &rarr; Gemma</td></tr>
+            <tr><td><code>gemma</code> / <code>qwen-coder</code></td><td>prefer that local model (still falls back when it is down)</td></tr>
+            <tr><td><code>claude</code> / <code>openai</code> / <code>gemini</code></td><td>prefer a cloud fallback (only listed when its key is in .env)</td></tr>
+          </tbody>
+        </table>
+        <p class="text-dim">The gateway reads each request: code blocks, stack traces and &ldquo;write a function&hellip;&rdquo; go to Qwen Coder,
+          everything else to Gemma. If a local model is unreachable it falls back through Claude &rarr; OpenAI &rarr; Gemini (whichever have keys).
+          The <code>x-neuronyx-provider</code> response header tells you who answered.</p>
+        <div class="space-y-3" id="api-snippets"></div>
+      </div>
+      {% endcall %}
+    </section>
+
+    {# ----------------------------------------------------------------- models #}
+    <section class="space-y-3" id="panel-models" data-panel="models" role="tabpanel" aria-labelledby="tab-models" hidden>
+      {% call ui.window("models & routing", "/etc/nyx/models", "artificial-intelligence") %}
+      <div class="overflow-x-auto">
+        <table class="nyx-table"><thead><tr><th>provider</th><th>model</th><th>where</th><th>configured</th><th>online</th><th>context</th><th>endpoint</th></tr></thead>
+          <tbody id="model-rows"><tr><td colspan="7" class="text-mute">loading&hellip;</td></tr></tbody></table>
+      </div>
+      <div class="mt-3 grid gap-3 md:grid-cols-2">
+        <div class="nyx-card text-[12.5px]">
+          <div class="nyx-section-title">how routing works</div>
+          <ol class="list-decimal space-y-1 pl-5 text-dim">
+            <li>Each request is scored for code-ness (code fences, stack traces, language names, &ldquo;fix this bug&rdquo;&hellip;) &mdash; no regex, just tokens.</li>
+            <li>Clear cases are routed instantly; borderline ones get a one-word verdict from Gemma (cached).</li>
+            <li>The chain for that route is tried in order. Providers without credentials are skipped.</li>
+            <li>A provider that times out or errors trips a circuit breaker and is skipped while it cools down.</li>
+            <li>If a model dies mid-answer the partial reply is kept and marked; you can regenerate.</li>
+            <li>Local backends get limited parallel slots so many jobs queue instead of overloading the GPU.</li>
+          </ol>
+        </div>
+        <div class="nyx-card text-[12.5px]" id="routing-chains"><div class="nyx-section-title">chains</div><span class="text-mute">loading&hellip;</span></div>
+      </div>
+      <div class="nyx-card mt-3 text-[12.5px]" id="model-extras"><span class="text-mute">loading&hellip;</span></div>
+      <p class="nyx-note mt-3">Configuration lives in your <code>.env</code> file &mdash; the single source of truth; this page never edits it.
+        Restart NEURONYX after changing it. Key variables: <code>NYX_GATEWAY_BASE_URL</code>, <code>NYX_GATEWAY_MODEL</code>,
+        <code>NYX_QWEN_BASE_URL</code>, <code>NYX_EMBED_BASE_URL</code>, <code>ANTHROPIC_API_KEY</code>, <code>OPENAI_API_KEY</code>,
+        <code>GEMINI_API_KEY</code>, <code>NYX_GENERAL_CHAIN</code>, <code>NYX_CODING_CHAIN</code>.</p>
+      {% endcall %}
+    </section>
+
+    {# ----------------------------------------------------------------- memory #}
+    <section class="space-y-3" id="panel-memory" data-panel="memory" role="tabpanel" aria-labelledby="tab-memory" hidden>
+      {% call ui.window("long-term memory", "~/.nyx/memory", "brain") %}
+      <div class="mb-3 flex flex-wrap gap-2" id="mem-stats"></div>
+      <label class="mb-2 flex items-center gap-2 text-[12px] text-dim"><input class="nyx-check" type="checkbox" id="mem-dismissed"> show dismissed</label>
+      <div class="overflow-x-auto">
+        <table class="nyx-table"><thead><tr><th>kind</th><th>topic</th><th>what you said</th><th>remembered</th><th>expires</th><th></th></tr></thead>
+          <tbody id="mem-rows"><tr><td colspan="6" class="text-mute">loading&hellip;</td></tr></tbody></table>
+      </div>
+      <p class="mt-2 text-[11.5px] text-mute">Facts like &ldquo;you said you were sick&rdquo; power the suggestions in chat, mail and the office apps.
+        Dismiss one and it stops appearing. Every message is also embedded with EmbeddingGemma and searchable on <a href="/search">/search</a>.</p>
+      {% endcall %}
+    </section>
+
+    {# --------------------------------------------------------------- security #}
+    <section class="space-y-3" id="panel-security" data-panel="security" role="tabpanel" aria-labelledby="tab-security" hidden>
+      {% call ui.window("sessions", "/etc/nyx/sessions", "lock") %}
+      <p class="mb-2 text-[12.5px] text-dim">One user, defined in <code>.env</code>. Every signed-in browser (PC, phone, Quest&hellip;) is listed here.</p>
+      <div class="overflow-x-auto">
+        <table class="nyx-table"><thead><tr><th>session</th><th>ip</th><th>signed in</th><th>last seen</th><th></th></tr></thead>
+          <tbody id="session-rows"><tr><td colspan="5" class="text-mute">loading&hellip;</td></tr></tbody></table>
+      </div>
+      <button class="nyx-btn nyx-btn-danger mt-3" type="button" id="logout-all">{{ icon("logout-rounded", 14, "f85149") }} sign out everywhere</button>
+      {% endcall %}
+
+      {% call ui.window("how NEURONYX protects you", "/etc/nyx/security.conf", "shield") %}
+      <ul class="space-y-1.5 text-[12.5px] text-dim">
+        <li><span class="text-arch2">CSP + nonce</span> &mdash; a fresh random nonce per request; only scripts carrying it (or served by this origin) run. No inline handlers, no <code>eval</code>, Trusted Types enforced.</li>
+        <li><span class="text-arch2">CSRF</span> &mdash; every state-changing request needs the session&rsquo;s token, a same-origin <code>Origin</code> and <code>Sec-Fetch-Site</code>.</li>
+        <li><span class="text-arch2">Secweb headers</span> &mdash; <code>X-Content-Type-Options: nosniff</code>, frame DENY, COOP/CORP same-origin, strict referrer, Permissions-Policy (mic &amp; XR for this site only).</li>
+        <li><span class="text-arch2">Sessions</span> &mdash; opaque HttpOnly SameSite cookie; Redis keeps only its SHA-256. 5 failed logins &rarr; 15 minute lockout.</li>
+        <li><span class="text-arch2">Sandbox</span> &mdash; the AI and the terminal only touch <code>DATA/workspace</code>; traversal, drive letters, UNC paths, links and alternate data streams are refused.</li>
+        <li><span class="text-arch2">Recycle bin</span> &mdash; deletes are reversible; permanent deletion is a manual action only you can take.</li>
+        <li><span class="text-arch2">Uploads</span> &mdash; scanned with ClamAV (when running) plus heuristics; executables and macros are refused or quarantined.</li>
+        <li><span class="text-arch2">API keys</span> &mdash; shown once, stored as HMAC-SHA256, revocable, rate-limited.</li>
+      </ul>
+      <p class="mt-3 text-[12px]"><a href="/legal">Read the full terms &amp; no-liability notice &rarr;</a></p>
+      {% endcall %}
+    </section>
+
+    {# ------------------------------------------------------------------ about #}
+    {# ------------------------------------------------------------- appearance #}
+    <section class="space-y-3" id="panel-appearance" data-panel="appearance" role="tabpanel" aria-labelledby="tab-appearance" hidden>
+      {% call ui.window("appearance", "~/.config/nyx/theme", "paint-palette") %}
+      <p class="mb-3 text-[12.5px] text-dim">Choose how NEURONYX looks. The choice is saved for your account and remembered by this
+        browser, so every page opens in the right colours straight away. Cycle anywhere with
+        <span class="nyx-kbd">T</span> <span class="nyx-kbd">T</span> or the switch in the top bar.</p>
+      <div class="grid gap-3 sm:grid-cols-3" role="radiogroup" aria-label="Theme" id="theme-options">
+        {% for key, label, hint in [
+          ("dark", "dark", "Arch night terminal: deep blue-black, neon accents"),
+          ("light", "light", "paper terminal: clean light panels, ink-blue accents"),
+          ("system", "system", "follows your operating system's light / dark setting"),
+        ] %}
+        <label class="nyx-theme-card" data-theme-option="{{ key }}">
+          <input class="sr-only" type="radio" name="theme" value="{{ key }}"{% if theme == key %} checked{% endif %}>
+          <span class="nyx-theme-swatch nyx-theme-swatch-{{ key }}" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span class="flex items-center gap-2 font-bold text-fg">{{ label }}<span class="nyx-badge nyx-badge-arch nyx-theme-current">current</span></span>
+          <span class="text-[11.5px] leading-snug text-dim">{{ hint }}</span>
+        </label>
+        {% endfor %}
+      </div>
+      <p class="mt-3 text-[11.5px] text-mute">The VR / immersive page always stays dark (it is drawn over a dark 3D scene), and Word / PowerPoint
+        previews keep each document's own colours.</p>
+      {% endcall %}
+    </section>
+
+    <section class="space-y-3" id="panel-about" data-panel="about" role="tabpanel" aria-labelledby="tab-about" hidden>
+      {% call ui.window("about NEURONYX", "/usr/share/doc/neuronyx", "info") %}
+      <div class="grid gap-4 md:grid-cols-[auto_1fr]">
+        <pre class="nyx-glow m-0 text-[11.5px] leading-[1.25] text-arch2 select-none" aria-hidden="true">
+            /\
+           /  \
+          /    \
+         /  /\  \
+        /  /  \  \
+       /  / NX \  \
+      /  /______\  \
+     /______________\</pre>
+        <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[12.5px]">
+          <dt class="text-arch2">name</dt><dd>NEURONYX // tty &mdash; neural companion kernel</dd>
+          <dt class="text-arch2">version</dt><dd>{{ version }}</dd>
+          <dt class="text-arch2">author</dt><dd>{{ author_name }} &middot; <a href="{{ author_github }}" target="_blank" rel="noopener noreferrer">{{ author_github }}</a></dd>
+          <dt class="text-arch2">license</dt><dd>MIT &mdash; provided &ldquo;as is&rdquo;, without warranty</dd>
+          <dt class="text-arch2">stack</dt><dd>FastAPI &middot; Jinja2 &middot; Tailwind CSS &middot; SQLAlchemy (async) &middot; PostgreSQL + pgvector &middot; Redis</dd>
+        </dl>
+      </div>
+      <div class="nyx-section-title mt-4">credits</div>
+      <ul class="grid gap-1 text-[12.5px] sm:grid-cols-2">
+        <li><a href="https://icons8.com" target="_blank" rel="noopener noreferrer">Icons8</a> &mdash; icons</li>
+        <li><a href="https://threejs.org" target="_blank" rel="noopener noreferrer">three.js</a> &mdash; WebXR immersive mode</li>
+        <li><a href="https://github.com/hexgrad/kokoro" target="_blank" rel="noopener noreferrer">Kokoro TTS</a> &mdash; default soft voice</li>
+        <li><a href="https://ai.google.dev/gemma" target="_blank" rel="noopener noreferrer">Gemma &amp; EmbeddingGemma</a> &mdash; chat model and memory embeddings</li>
+        <li><a href="https://github.com/QwenLM/Qwen3-Coder" target="_blank" rel="noopener noreferrer">Qwen3 Coder</a> &mdash; coding model</li>
+        <li><a href="https://www.clamav.net" target="_blank" rel="noopener noreferrer">ClamAV</a> &mdash; malware scanning</li>
+        <li><a href="https://tailwindcss.com" target="_blank" rel="noopener noreferrer">Tailwind CSS</a> &mdash; styling</li>
+        <li><a href="https://fastapi.tiangolo.com" target="_blank" rel="noopener noreferrer">FastAPI</a> &amp; <a href="https://www.starlette.io" target="_blank" rel="noopener noreferrer">Starlette</a> &mdash; web framework</li>
+        <li><a href="https://github.com/pgvector/pgvector" target="_blank" rel="noopener noreferrer">pgvector</a> &mdash; semantic search</li>
+        <li><a href="https://www.jetbrains.com/lp/mono/" target="_blank" rel="noopener noreferrer">JetBrains Mono</a> &mdash; font (OFL)</li>
+      </ul>
+      <div class="mt-4">{{ ui.liability() }}</div>
+      {% endcall %}
+    </section>
+  </div>
+</div>
+{{ ui.page_data({"version": version}) }}
+{% endblock %}

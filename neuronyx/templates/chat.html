@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block main_class %}!p-0{% endblock %}
+{% block content %}
+<div class="grid h-full min-h-0 grid-cols-1 md:grid-cols-[260px_minmax(0,1fr)]">
+  <aside class="hidden min-h-0 flex-col border-r border-line bg-void/60 md:flex" id="chat-sidebar">
+    <div class="flex gap-1.5 border-b border-line p-2">
+      <button class="nyx-btn nyx-btn-primary flex-1" id="chat-new" title="New session (Alt+N)">{{ icon("plus-math", 14, "06080c") }} new session</button>
+    </div>
+    <div class="p-2"><input class="nyx-input" id="chat-filter" placeholder="filter sessions&hellip; ( / )" aria-label="Filter conversations" data-page-search></div>
+    <ul class="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-1 pb-2" id="chat-list" aria-label="Conversations"></ul>
+  </aside>
+
+  <section class="nyx-chat-drop flex min-h-0 flex-col" id="chat-main">
+    <header class="flex flex-wrap items-center gap-2 border-b border-line bg-panel2/80 px-3 py-1.5">
+      <button class="nyx-btn nyx-btn-ghost nyx-btn-sm md:hidden" id="chat-toggle-list" aria-label="Sessions">{{ icon("menu", 15) }}</button>
+      <span class="text-arch2">~/chat/</span>
+      <input class="min-w-0 flex-1 bg-transparent text-fg outline-none" id="chat-title" value="new session" aria-label="Conversation title" maxlength="200">
+      <label class="flex items-center gap-1 text-[11px] text-dim">persona
+        <select class="nyx-select !w-auto !py-0.5 text-[12px]" id="chat-character" aria-label="Character"></select>
+      </label>
+      <label class="flex items-center gap-1 text-[11px] text-dim">route
+        <select class="nyx-select !w-auto !py-0.5 text-[12px]" id="chat-route" aria-label="Routing">
+          <option value="auto">auto (smart)</option><option value="general">general &rarr; gemma</option><option value="code">code &rarr; qwen</option>
+        </select>
+      </label>
+      <label class="hidden items-center gap-1 text-[11px] text-dim lg:flex">model
+        <select class="nyx-select !w-auto !py-0.5 text-[12px]" id="chat-provider" aria-label="Preferred model">
+          <option value="auto">auto</option><option value="gemma">gemma</option><option value="qwen">qwen coder</option>
+          <option value="claude">claude</option><option value="openai">openai</option><option value="gemini">gemini</option>
+        </select>
+      </label>
+      <button class="nyx-btn nyx-btn-ghost nyx-btn-sm" id="chat-delete" title="Delete conversation" aria-label="Delete conversation">{{ icon("trash", 15) }}</button>
+    </header>
+
+    <div class="min-h-0 flex-1 overflow-y-auto px-3 py-2 md:px-6" id="chat-scroll">
+      <div class="mx-auto max-w-4xl" id="chat-messages" aria-live="polite"></div>
+    </div>
+
+    <footer class="border-t border-line bg-panel/90 px-3 py-2 md:px-6">
+      <div class="mx-auto max-w-4xl">
+        <div class="mb-2 flex flex-wrap gap-1.5" id="chat-suggestions" aria-label="Suggestions"></div>
+        <div class="nyx-attach-tray" id="chat-attachments" aria-label="Attached pictures" aria-live="polite" hidden></div>
+        <form id="chat-form" class="flex items-end gap-2">
+          <span class="pb-2 text-ok select-none" aria-hidden="true">&#10095;</span>
+          <button class="nyx-btn nyx-btn-ghost h-[44px] !px-2.5" type="button" id="chat-attach" aria-label="Attach pictures" title="attach pictures so NYX can see them (Alt+A) &mdash; you can also paste or drop them">{{ icon("attach", 17) }}</button>
+          <input type="file" id="chat-file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" multiple hidden>
+          <textarea class="nyx-textarea !min-h-[44px] max-h-[40vh] flex-1" id="chat-input" rows="1" aria-label="Message" placeholder="Ask NYX anything&hellip;"></textarea>
+          <button class="nyx-btn nyx-btn-primary h-[44px]" type="submit" id="chat-send">{{ icon("paper-plane", 15, "06080c") }} send</button>
+        </form>
+        <p class="mt-1 text-[10.5px] text-mute">Enter to send &middot; Shift+Enter newline &middot; <kbd class="nyx-kbd">Alt</kbd>+<kbd class="nyx-kbd">A</kbd>, paste or drop pictures so NYX can see them &middot; Esc stops &middot; right-click a session or message for more &middot; <kbd class="nyx-kbd">?</kbd> shortcuts &middot; replies keep generating if you close this tab &middot; AI can be wrong.</p>
+      </div>
+    </footer>
+  </section>
+</div>
+{{ ui.page_data({"conversation_id": conversation_id}) }}
+{% endblock %}

@@ -1,0 +1,127 @@
+# NEURONYX infrastructure.
+#   core (always):      db (PostgreSQL 17 + pgvector), redis, embeddings (EmbeddingGemma via llama.cpp)
+#   --profile qwen      Qwen3-Coder-30B-A3B (llama.cpp, CPU) for coding tasks
+#   --profile tts       Kokoro TTS (default soft female voice)
+#   --profile av        ClamAV daemon for upload scanning
+#   --profile stt       faster-whisper speech-to-text for live talk / VR
+#   --profile voiceclone  Chatterbox TTS API (zero-shot voice cloning from a 6-10 s sample)
+#   --profile app       the NEURONYX web app itself (or run it natively: `uv run python -m neuronyx`)
+# Every port is bound to 127.0.0.1 only. Secrets come from .env (see .env.example).
+name: neuronyx
+
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    <<: *restart
+    environment:
+      POSTGRES_USER: neuronyx
+      POSTGRES_PASSWORD: ${NYX_DB_PASSWORD:?run "uv run python scripts/init_env.py" first}
+      POSTGRES_DB: neuronyx
+    ports: ["127.0.0.1:55432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U neuronyx -d neuronyx"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7.4-alpine
+    <<: *restart
+    environment:
+      REDISCLI_AUTH: ${NYX_REDIS_PASSWORD:?run "uv run python scripts/init_env.py" first}
+    command: ["redis-server", "--requirepass", "${NYX_REDIS_PASSWORD}", "--appendonly", "yes", "--maxmemory", "512mb", "--maxmemory-policy", "noeviction"]
+    ports: ["127.0.0.1:56379:6379"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  embeddings:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    <<: *restart
+    command: ["-m", "/models/${NYX_EMBED_GGUF:-embeddinggemma-300M-Q8_0.gguf}", "--embedding", "--pooling", "mean",
+              "-c", "2048", "-b", "2048", "-ub", "2048", "-t", "4", "--host", "0.0.0.0", "--port", "8080",
+              "--no-webui", "--alias", "embeddinggemma"]
+    volumes: ["${NYX_MODELS_DIR:-./models}:/models:ro"]
+    ports: ["127.0.0.1:18081:8080"]
+
+  qwen:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    profiles: [qwen]
+    <<: *restart
+    command: ["-m", "/models/${NYX_QWEN_GGUF:-Qwen3-Coder-30B-A3B-Instruct-UD-Q3_K_XL.gguf}", "--jinja",
+              "-c", "${NYX_QWEN_CTX:-16384}", "-np", "1", "-t", "${NYX_QWEN_THREADS:-12}", "--host", "0.0.0.0",
+              "--port", "8080", "--no-webui", "--alias", "qwen-coder"]
+    volumes: ["${NYX_MODELS_DIR:-./models}:/models:ro"]
+    ports: ["127.0.0.1:18082:8080"]
+
+  kokoro:
+    image: ghcr.io/remsky/kokoro-fastapi-cpu:v0.9.2
+    profiles: [tts]
+    <<: *restart
+    ports: ["127.0.0.1:18880:8880"]
+
+  clamav:
+    image: clamav/clamav:stable
+    profiles: [av]
+    <<: *restart
+    ports: ["127.0.0.1:13310:3310"]
+    volumes: [clamdb:/var/lib/clamav]
+
+  stt:
+    image: ${NYX_STT_IMAGE:-neuronyx-stt:latest}
+    build: ./docker/stt
+    profiles: [stt]
+    <<: *restart
+    environment:
+      WHISPER_MODEL: ${NYX_WHISPER_MODEL:-small}
+      WHISPER_THREADS: ${NYX_WHISPER_THREADS:-8}
+    ports: ["127.0.0.1:19000:9000"]
+    volumes: [whisper:/models]
+
+  clone-tts:
+    image: travisvn/chatterbox-tts-api:latest
+    profiles: [voiceclone]
+    <<: *restart
+    ports: ["127.0.0.1:14123:4123"]
+    volumes: [chatterbox:/cache]
+
+  app:
+    build: .
+    image: neuronyx-app:latest
+    profiles: [app]
+    <<: *restart
+    env_file: .env
+    environment:
+      NYX_HOST: 0.0.0.0
+      NYX_DATA_DIR: /app/data
+      NYX_DATABASE_URL: postgresql+asyncpg://neuronyx:${NYX_DB_PASSWORD}@db:5432/neuronyx
+      NYX_REDIS_URL: redis://:${NYX_REDIS_PASSWORD}@redis:6379/0
+      NYX_EMBED_BASE_URL: http://embeddings:8080/v1
+      NYX_GATEWAY_BASE_URL: ${NYX_GATEWAY_BASE_URL_DOCKER:-http://host.docker.internal:8000/v1}
+      NYX_QWEN_BASE_URL: http://qwen:8080/v1
+      NYX_KOKORO_BASE_URL: http://kokoro:8880/v1
+      NYX_CLAMAV_HOST: clamav
+      NYX_CLAMAV_PORT: "3310"
+      NYX_STT_URL: http://stt:9000
+      NYX_CLONE_TTS_URL: http://clone-tts:4123
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    ports: ["${NYX_BIND:-127.0.0.1}:8770:8770"]
+    volumes: ["./data:/app/data"]
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+
+volumes:
+  pgdata:
+  redisdata:
+  clamdb:
+  whisper:
+    name: ${NYX_WHISPER_VOLUME:-neuronyx_whisper}  # reuse an existing faster-whisper model cache if you have one
+  chatterbox:

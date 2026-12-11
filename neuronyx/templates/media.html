@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block content %}
+<div class="space-y-3">
+  {% call ui.window("music & video library", "~/media", "musical-notes") %}
+  <div class="flex flex-wrap items-center gap-2">
+    <div class="flex" role="tablist" aria-label="Library">
+      <button class="nyx-btn" type="button" data-tab="audio" role="tab">{{ icon("music", 14) }} music</button>
+      <button class="nyx-btn nyx-btn-ghost" type="button" data-tab="video" role="tab">{{ icon("film-reel", 14) }} videos</button>
+    </div>
+    <form class="flex min-w-[280px] flex-1 items-center gap-2" id="media-dj">
+      {{ icon("headphones", 16, "3fb2ef") }}
+      <input class="nyx-input" name="text" maxlength="500" placeholder="AI DJ: &ldquo;something calm for studying&rdquo;, &ldquo;a funny movie&rdquo;&hellip;" aria-label="Ask the AI DJ">
+      <button class="nyx-btn nyx-btn-primary shrink-0" type="submit">{{ icon("play", 13, "06080c") }} pick &amp; play</button>
+    </form>
+    <button class="nyx-btn" type="button" id="media-upload-toggle">{{ icon("upload", 14) }} upload</button>
+  </div>
+  <p class="mt-2 hidden text-[12px] text-dim" id="media-dj-reason"></p>
+  {% endcall %}
+
+  <section class="nyx-window" id="media-upload" hidden>
+    <div class="nyx-titlebar">{{ icon("upload", 14, "3fb2ef") }}<span class="nyx-path">~/media/upload</span><span class="text-mute">&mdash;</span><span>add your own content</span><span class="nyx-dots"><i></i><i></i><i></i></span></div>
+    <form class="nyx-body space-y-3" id="media-upload-form" novalidate>
+      {{ ui.liability("media") }}
+      <div class="grid gap-3 md:grid-cols-2">
+        <label class="block md:col-span-2"><span class="nyx-label">file (audio or video)</span>
+          <input class="nyx-input" type="file" name="file" accept="audio/*,video/*" required></label>
+        <label class="block"><span class="nyx-label">title *</span><input class="nyx-input" name="title" maxlength="200" required></label>
+        <label class="block"><span class="nyx-label">artist / creator</span><input class="nyx-input" name="artist" maxlength="200"></label>
+        <label class="block"><span class="nyx-label">category / genre * (e.g. lo-fi, rock, comedy, documentary)</span>
+          <input class="nyx-input" name="category" maxlength="80" list="media-categories" required></label>
+        <label class="block"><span class="nyx-label">type</span>
+          <select class="nyx-select" name="kind"><option value="">detect automatically</option><option value="audio">music / audio</option><option value="video">movie / show / video</option></select></label>
+        <div class="md:col-span-2"><span class="nyx-label">moods * (pick at least one)</span>
+          <div class="flex flex-wrap gap-1.5" id="media-mood-picker"></div>
+          <input class="nyx-input mt-2" name="extra_moods" maxlength="200" placeholder="more moods, comma separated"></div>
+        <label class="block"><span class="nyx-label">tags (comma separated)</span><input class="nyx-input" name="tags" maxlength="400" placeholder="study, night, piano"></label>
+        <label class="block"><span class="nyx-label">description</span><input class="nyx-input" name="description" maxlength="4000" placeholder="what is it, when do you like it?"></label>
+      </div>
+      <label class="flex items-start gap-2 border border-bad/50 bg-bad/5 p-2 text-[12.5px]">
+        <input type="checkbox" class="nyx-check mt-0.5" name="rights_confirmed" required>
+        <span><strong class="text-bad">Required:</strong> I own this content or have the legal right to store and play it. I accept that the developers of NEURONYX have no liability and no responsibility for it.</span>
+      </label>
+      <div class="nyx-progress hidden" id="media-upload-progress"><span></span></div>
+      <p class="min-h-5 text-[12px] text-bad" id="media-upload-error" role="alert"></p>
+      <div class="flex gap-2">
+        <button class="nyx-btn nyx-btn-primary" type="submit" id="media-upload-submit">{{ icon("upload", 14, "06080c") }} upload &amp; scan</button>
+        <button class="nyx-btn nyx-btn-ghost" type="button" id="media-upload-cancel">cancel</button>
+        <span class="ml-auto self-center text-[11px] text-mute">every upload is malware-scanned (ClamAV + heuristics) before it is kept</span>
+      </div>
+    </form>
+  </section>
+  <datalist id="media-categories"></datalist>
+
+  <div class="flex flex-wrap items-center gap-2">
+    <input class="nyx-input !w-64" id="media-search" maxlength="100" placeholder="search title, artist, description&hellip; ( / )" aria-label="Search library" data-page-search>
+    <select class="nyx-select !w-48" id="media-category" aria-label="Category"><option value="">all categories</option></select>
+    <div class="flex flex-wrap gap-1" id="media-moods" aria-label="Filter by mood"></div>
+    <span class="ml-auto text-[11px] text-mute" id="media-count"></span>
+  </div>
+  <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4" id="media-grid"></div>
+  <p class="text-[10.5px] text-mute">You are solely responsible for the files in your library. Upload only content you own or are licensed to use.</p>
+</div>
+{{ ui.page_data(data) }}
+{% endblock %}

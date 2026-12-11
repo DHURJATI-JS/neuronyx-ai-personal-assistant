@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block content %}
+{% call ui.window("file manager — the AI can only see what is in here", "~/workspace", "folder-invoices") %}
+<div class="mb-3 flex border-b border-line" role="tablist" aria-label="File manager sections">
+  <button class="nyx-tab" type="button" role="tab" data-tab="workspace">{{ icon("opened-folder", 14) }} workspace</button>
+  <button class="nyx-tab" type="button" role="tab" data-tab="recycle">{{ icon("recycle-bin", 14) }} recycle bin <span class="text-mute" id="bin-count"></span></button>
+  <button class="nyx-tab" type="button" role="tab" data-tab="quarantine">{{ icon("virus", 14) }} quarantine <span class="text-mute" id="q-count"></span></button>
+</div>
+
+<section data-panel="workspace" role="tabpanel">
+  <div class="mb-2 flex flex-wrap items-center gap-2">
+    <nav class="flex min-w-0 flex-1 flex-wrap items-center gap-1 text-[12.5px]" id="crumbs" aria-label="Folder path"></nav>
+    <button class="nyx-btn nyx-btn-sm" type="button" id="mkdir">{{ icon("add-folder", 13) }} new folder</button>
+    <label class="nyx-btn nyx-btn-sm nyx-btn-primary" for="upload-input">{{ icon("upload", 13, "06080c") }} upload</label>
+    <input type="file" id="upload-input" multiple hidden>
+    <button class="nyx-btn nyx-btn-sm nyx-btn-ghost" type="button" id="refresh" aria-label="Refresh">{{ icon("refresh", 13) }}</button>
+  </div>
+  <p class="nyx-note mb-2">Uploads are scanned with ClamAV + heuristics before they enter the workspace. Executables are refused, suspicious files are quarantined. Scanning reduces risk &mdash; it is never a guarantee.</p>
+  <ul id="upload-queue" class="mb-2 space-y-1"></ul>
+  <div class="nyx-drop overflow-x-auto" id="drop">
+    <table class="nyx-table">
+      <thead><tr><th>name</th><th class="w-24">size</th><th class="w-36">modified</th><th class="w-28">scan</th><th class="w-16">ver</th><th class="w-56 text-right">actions</th></tr></thead>
+      <tbody id="file-rows"><tr><td colspan="6" class="text-mute">loading&hellip;</td></tr></tbody>
+    </table>
+  </div>
+</section>
+
+<section data-panel="recycle" role="tabpanel" hidden>
+  <div class="mb-2 flex flex-wrap items-center gap-2">
+    <span class="text-dim" id="bin-total"></span>
+    <button class="nyx-btn nyx-btn-danger nyx-btn-sm ml-auto" type="button" id="bin-empty">{{ icon("delete-forever", 13, "f85149") }} empty bin&hellip;</button>
+  </div>
+  <p class="mb-2 text-[11.5px] text-mute">Deleted items stay here until <strong class="text-fg">you</strong> permanently delete them. Nothing is purged automatically and the AI can never purge anything.</p>
+  <div class="overflow-x-auto">
+    <table class="nyx-table">
+      <thead><tr><th>name</th><th>original location</th><th class="w-20">kind</th><th class="w-24">size</th><th class="w-36">deleted</th><th class="w-56 text-right">actions</th></tr></thead>
+      <tbody id="bin-rows"></tbody>
+    </table>
+  </div>
+</section>
+
+<section data-panel="quarantine" role="tabpanel" hidden>
+  <div class="nyx-warning-red mb-2" role="alert">
+    <strong>QUARANTINE.</strong> These uploads were flagged by the malware scanner and never entered the workspace.
+    Infected files can never be released. Release a suspicious file only if you are certain it is safe &mdash; you accept full responsibility.
+  </div>
+  <div class="overflow-x-auto">
+    <table class="nyx-table">
+      <thead><tr><th>name</th><th class="w-28">verdict</th><th>findings</th><th class="w-36">flagged</th><th class="w-56 text-right">actions</th></tr></thead>
+      <tbody id="q-rows"></tbody>
+    </table>
+  </div>
+</section>
+{% endcall %}
+{{ ui.page_data({"path": path, "tab": tab}) }}
+{% endblock %}

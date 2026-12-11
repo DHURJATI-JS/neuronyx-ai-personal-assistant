@@ -1,0 +1,12 @@
+# Text files are stored with LF in the repository. Shell scripts stay LF in every checkout (WSL, Linux, macOS);
+# Windows batch files get CRLF. Media and model files are never touched.
+* text=auto
+*.sh text eol=lf
+*.cmd text eol=crlf
+*.png binary
+*.gif binary
+*.jpg binary
+*.webm binary
+*.ico binary
+*.woff2 binary
+*.gguf binary

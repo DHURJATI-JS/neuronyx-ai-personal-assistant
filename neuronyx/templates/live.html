@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block main_class %}!p-0 relative overflow-hidden{% endblock %}
+{% block content %}
+<div class="grid h-full min-h-0 grid-cols-1 lg:grid-cols-[minmax(0,1fr)_330px]">
+  <section class="nyx-live-stage nyx-chat-drop relative min-h-[520px] overflow-hidden" id="live-stage" aria-label="Live talk">
+    <canvas id="live-orb" class="absolute inset-0 h-full w-full" aria-hidden="true"></canvas>
+
+    <div class="absolute inset-x-0 top-0 z-10 flex flex-wrap items-center gap-2 p-3">
+      <span class="nyx-badge" id="live-conn"><span class="nyx-dot" id="live-conn-dot"></span><span id="live-conn-text">offline</span></span>
+      <span class="nyx-badge" id="live-stt" title="speech recognition">stt: -</span>
+      <span class="nyx-badge" id="live-tts" title="voice">voice: -</span>
+      <span class="nyx-badge nyx-badge-arch hidden" id="live-model"></span>
+      <label class="ml-auto flex items-center gap-1.5 text-[11px] text-dim">persona
+        <select class="nyx-select !w-auto !py-0.5 text-[12px]" id="live-character" aria-label="Character"></select>
+      </label>
+    </div>
+
+    <div class="absolute inset-x-0 top-12 z-10 flex justify-center px-3">
+      <p class="nyx-disclaimer-chip">&#9888; Live mode: speech recognition and AI accuracy are uncertain &mdash; always review proposals before accepting.</p>
+    </div>
+
+    <div class="pointer-events-none absolute inset-x-0 bottom-40 z-10 flex flex-col items-center gap-2 px-6 text-center">
+      <p class="min-h-5 max-w-3xl text-[13px] text-violet" id="live-user-caption" aria-live="polite"></p>
+      <p class="nyx-live-caption max-w-3xl text-[17px] leading-relaxed text-fg" id="live-ai-caption" aria-live="polite"></p>
+    </div>
+
+    <div class="nyx-live-pending absolute left-1/2 top-24 z-20 hidden w-[min(520px,calc(100%-24px))] -translate-x-1/2" id="live-pending" role="status">
+      <div class="nyx-window">
+        <div class="nyx-titlebar">{{ icon("clock", 14, "e3b341") }}<span class="nyx-path">~/actions/pending</span><span class="nyx-dots"><i></i><i></i><i></i></span></div>
+        <div class="nyx-body flex items-center gap-3">
+          <svg class="h-14 w-14 shrink-0 -rotate-90" viewBox="0 0 48 48" aria-hidden="true">
+            <circle cx="24" cy="24" r="20" fill="none" stroke-width="4" class="stroke-line2"></circle>
+            <circle cx="24" cy="24" r="20" fill="none" stroke-width="4" class="stroke-warn" id="live-ring" stroke-dasharray="125.66" stroke-dashoffset="0"></circle>
+          </svg>
+          <div class="min-w-0 flex-1">
+            <div class="truncate font-bold text-fg" id="live-pending-summary">&hellip;</div>
+            <div class="text-[11.5px] text-dim">waiting <span id="live-pending-seconds">5</span>s of silence &mdash; keep talking to add details, or say &ldquo;cancel&rdquo;</div>
+          </div>
+          <button class="nyx-btn nyx-btn-danger nyx-btn-sm" type="button" id="live-pending-cancel">cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="absolute inset-x-0 bottom-0 z-10 flex flex-col items-center gap-3 p-4">
+      <p class="text-[12px] text-dim" id="live-state">press start and allow the microphone</p>
+      <div class="flex flex-wrap items-center justify-center gap-2">
+        <button class="nyx-live-mic" type="button" id="live-start" aria-label="Start live session">{{ icon("microphone", 28, "06080c") }}</button>
+        <button class="nyx-btn nyx-btn-ghost" type="button" id="live-mute" disabled aria-pressed="false">{{ icon("mute", 15) }} mute</button>
+        <button class="nyx-btn" type="button" id="live-ptt" disabled>{{ icon("voice-presentation", 15) }} hold to talk</button>
+        <button class="nyx-btn nyx-btn-ghost" type="button" id="live-stop" disabled>{{ icon("stop-squared", 15) }} end</button>
+      </div>
+      <div class="flex w-[min(640px,100%)] flex-col items-center gap-1.5">
+        <div class="nyx-attach-tray !mb-0 justify-center" id="live-pictures" aria-label="Pictures for NYX" aria-live="polite" hidden></div>
+        <p class="flex items-center gap-2 text-[11.5px] text-dim" id="live-picture-hint" hidden>
+          NYX sees these with the next thing you say or type
+          <button class="nyx-btn nyx-btn-sm nyx-btn-primary" type="button" id="live-ask">{{ icon("visible", 13, "06080c") }} ask about it now</button>
+        </p>
+      </div>
+      <form class="flex w-[min(640px,100%)] gap-2" id="live-type">
+        <button class="nyx-btn nyx-btn-ghost !px-2.5" type="button" id="live-attach" aria-label="Show NYX a picture" title="show NYX a picture (Alt+A) &mdash; or paste / drop one here">{{ icon("attach", 16) }}</button>
+        <button class="nyx-btn nyx-btn-ghost !px-2.5" type="button" id="live-camera" aria-label="Take a camera snapshot" title="take a camera snapshot for NYX (C)">{{ icon("camera", 16) }}</button>
+        <input type="file" id="live-file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" multiple hidden>
+        <input class="nyx-input" id="live-text" placeholder="or type to talk&hellip;" maxlength="4000" autocomplete="off" aria-label="Type a message">
+        <button class="nyx-btn nyx-btn-primary" type="submit">{{ icon("paper-plane", 14, "06080c") }}</button>
+      </form>
+    </div>
+  </section>
+
+  <aside class="hidden min-h-0 flex-col border-l border-line bg-void/70 lg:flex">
+    <div class="nyx-titlebar">{{ icon("activity-history", 14, "3fb2ef") }}<span class="nyx-path">~/live/transcript</span>
+      <a class="ml-auto text-[11px]" href="/chat" id="live-open-chat">open in chat &rarr;</a></div>
+    <ol class="min-h-0 flex-1 space-y-2 overflow-y-auto p-3 text-[12.5px]" id="live-log" aria-label="Transcript"></ol>
+    <div class="space-y-2 border-t border-line p-3 text-[12px]">
+      <div class="nyx-section-title">session</div>
+      <label class="flex items-center justify-between gap-2">mode
+        <select class="nyx-select !w-auto !py-0.5" id="live-mode" aria-label="Listening mode">
+          <option value="vad">hands-free (auto detect speech)</option><option value="ptt">push-to-talk</option>
+        </select>
+      </label>
+      <label title="What the microphone does while NYX is speaking. Talk over NYX: speak to interrupt - NYX's own echo is filtered out, and NYX first gets quieter while it checks that it really was you. Ignore every voice: nothing counts until NYX has finished (the safest choice on loudspeakers). Headphones: no echo is possible, so NYX stops the moment you speak." class="flex flex-col gap-1">mic while NYX speaks
+        <select class="nyx-select !py-0.5" id="live-duplex" aria-label="Microphone while NYX speaks">
+          <option value="smart">talk over NYX (echo-filtered)</option>
+          <option value="ignore">ignore every voice</option>
+          <option value="headphones">headphones (instant interrupt)</option>
+        </select>
+      </label>
+      <label class="flex items-center justify-between gap-2">AI voice
+        <select class="nyx-select !w-auto !py-0.5" id="live-voice-out" aria-label="Voice output">
+          <option value="on">on</option><option value="off">captions only</option>
+        </select>
+      </label>
+      <p class="text-[11px] text-mute">Talk over NYX to interrupt: it first gets quieter, then stops once it is sure it heard <em>you</em> and not its own voice. If NYX still hears itself on loudspeakers, pick <em>ignore every voice</em>; with headphones pick <em>headphones</em>. Tasks (e-mail, music, documents, reminders&hellip;) start after {{ action_wait_s | round(1) }}s of silence and always ask before doing anything.</p>
+      <p class="text-[11px] leading-6 text-mute" id="live-keys"><span class="nyx-kbd">S</span> start / end &middot; <span class="nyx-kbd">Esc</span> stop NYX &middot; <span class="nyx-kbd">M</span> mute &middot; <span class="nyx-kbd">D</span> mic mode &middot; hold <span class="nyx-kbd">Space</span> to talk (push-to-talk) &middot; <span class="nyx-kbd">Alt</span>+<span class="nyx-kbd">A</span> / <span class="nyx-kbd">C</span> show NYX a picture / camera &middot; <span class="nyx-kbd">?</span> all shortcuts</p>
+    </div>
+  </aside>
+</div>
+{{ ui.page_data({"action_wait_s": action_wait_s}) }}
+{% endblock %}

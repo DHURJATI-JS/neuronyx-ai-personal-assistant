@@ -1,0 +1,165 @@
+/* office workstream styles: charts, Word "paper", spreadsheet grid, slide previews, file manager */
+@layer components {
+  /* charts */
+  .nyx-chart { @apply relative border border-line bg-panel p-3; }
+  .nyx-chart svg:focus-visible { outline: 1px solid var(--color-arch2); outline-offset: 2px; }
+  .nyx-chart-tip {
+    @apply pointer-events-none absolute z-10 min-w-[120px] border border-line2 bg-panel3 px-2 py-1 shadow-lg;
+  }
+
+  /* Word: the document's own "paper" (its design comes in as --doc-* variables, see applyAppearance) */
+  .nyx-paper {
+    @apply mx-auto w-full max-w-[820px] px-10 py-12 shadow-2xl;
+    background-color: var(--doc-bg, #f6f8fb);
+    color: var(--doc-body, #1c2430);
+    font-family: Calibri, "Segoe UI", system-ui, sans-serif;
+    font-size: 15px;
+    line-height: 1.6;
+    min-height: 60vh;
+  }
+  :is(.has-bg-image .nyx-paper, .nyx-paper.has-bg-image) {
+    background-image: var(--doc-image);
+    background-position: top center;
+    background-repeat: no-repeat;
+    background-size: cover;
+  }
+  .nyx-paper.nyx-md h1 { @apply mb-4 border-b-2 pb-2 text-[28px] font-bold; color: var(--doc-ink, #1c2430); border-color: var(--doc-accent, #1793d1); }
+  .nyx-paper.nyx-md h2 { @apply mt-6 text-[20px] font-bold; color: var(--doc-accent, #0e6a99); }
+  .nyx-paper.nyx-md h3, .nyx-paper.nyx-md h4 { @apply mt-4 text-[16px] font-bold; color: var(--doc-ink, #1c2430); }
+  .nyx-paper.nyx-md code { background-color: var(--doc-code-fill, #e4ebf3); color: var(--doc-code-ink, #0e6a99); }
+  .nyx-paper.nyx-md pre { border-color: var(--doc-line, #d3dce6); background-color: var(--doc-code-fill, #eef2f6); }
+  .nyx-paper.nyx-md pre code { background-color: transparent; color: var(--doc-body, #1c2430); }
+  .nyx-paper.nyx-md th { background-color: var(--doc-header-fill, #dceef8); color: var(--doc-ink, #1c2430); }
+  .nyx-paper.nyx-md th, .nyx-paper.nyx-md td { border-color: var(--doc-line, #c9d4df); }
+  .nyx-paper.nyx-md blockquote { border-color: var(--doc-accent, #1793d1); color: var(--doc-dim, #4a5868); }
+  .nyx-paper.nyx-md a { color: var(--doc-accent, #0e6a99); }
+  .nyx-paper .nyx-code-head { border-color: var(--doc-line, #d3dce6); background-color: var(--doc-code-fill, #e4ebf3); color: var(--doc-dim, #5b6878); }
+  .nyx-paper .tok-k { color: #7c3aed; }
+  .nyx-paper .tok-s { color: #15803d; }
+  .nyx-paper .tok-n { color: #c2410c; }
+  .nyx-paper .tok-c { color: #6b7785; }
+  .nyx-paper .tok-f { color: #1d4ed8; }
+  .is-dark-design .nyx-paper .tok-k, .nyx-paper.is-dark-design .tok-k { color: #c4b5fd; }
+  .is-dark-design .nyx-paper .tok-s, .nyx-paper.is-dark-design .tok-s { color: #86efac; }
+  .is-dark-design .nyx-paper .tok-n, .nyx-paper.is-dark-design .tok-n { color: #fdba74; }
+  .is-dark-design .nyx-paper .tok-c, .nyx-paper.is-dark-design .tok-c { color: #94a3b8; }
+  .is-dark-design .nyx-paper .tok-f, .nyx-paper.is-dark-design .tok-f { color: #93c5fd; }
+
+  /* Excel grid */
+  .nyx-grid { @apply border-collapse text-[12.5px]; }
+  .nyx-grid th { @apply sticky top-0 z-[1] border border-line2 bg-panel3 px-2 py-1 text-[10.5px] font-normal text-mute; }
+  .nyx-grid th.nyx-rowhead { @apply left-0 z-[2] w-10 text-right; }
+  .nyx-grid td { @apply max-w-[260px] min-w-[72px] truncate border border-line px-2 py-1 align-top; }
+  .nyx-grid td.nyx-rowhead { @apply sticky left-0 bg-panel3 text-right text-[10.5px] text-mute; }
+  .nyx-grid tr.nyx-header td:not(.nyx-rowhead) { @apply bg-arch/15 font-bold text-arch2; }
+  .nyx-grid td.is-dirty { @apply bg-warn/15 text-warn; }
+  .nyx-grid td.is-num { @apply text-right tabular-nums; }
+  .nyx-grid td:focus-within { @apply outline outline-1 outline-arch2; }
+  .nyx-grid td { cursor: cell; }
+  .nyx-grid td:focus { outline: 2px solid var(--color-arch2); outline-offset: -2px; }
+  .nyx-grid td.is-sel { @apply bg-arch/10; outline: 2px solid var(--color-arch2); outline-offset: -2px; }
+  .nyx-grid th[data-c], .nyx-grid td.nyx-rowhead { cursor: context-menu; }
+  .nyx-cell-input { @apply w-full min-w-[60px] bg-void px-1 text-fg outline-none; }
+
+  /* PowerPoint previews (16:9) in the deck's own design: --sl-* variables + an optional picture layer */
+  .nyx-slide {
+    @apply relative aspect-video w-full overflow-hidden border border-line2;
+    background-color: var(--sl-bg, #0a0e13);
+    color: var(--sl-body, #d4dbe4);
+    container-type: inline-size;
+  }
+  .nyx-slide > * { z-index: 2; }
+  :is(.has-bg-image .nyx-slide, .nyx-slide.has-bg-image)::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background-image: var(--sl-image);
+    background-position: center;
+    background-size: cover;
+    opacity: calc(1 - var(--sl-fade, 0.45));
+  }
+  :is(.bg-title-only .nyx-slide, .nyx-slide.bg-title-only):not(.is-title)::before { display: none; }
+  .nyx-slide .nyx-slide-mark { @apply absolute; background-color: var(--sl-accent, #1793d1); left: 4.1%; top: 7.3%; width: 0.9%; height: 8.3%; }
+  .nyx-slide .nyx-slide-title { @apply absolute font-bold; color: var(--sl-ink, #e6ecf2); left: 6.4%; right: 4%; top: 6%; font-size: 3.6cqw; line-height: 1.2; }
+  .nyx-slide .nyx-slide-body { @apply absolute space-y-[1.2cqw]; color: var(--sl-body, #d4dbe4); left: 6.4%; right: 6%; top: 23%; font-size: 2.2cqw; }
+  .nyx-slide .nyx-slide-body li::before { content: "\25B8  "; color: var(--sl-accent, #1793d1); }
+  .nyx-slide .nyx-slide-body li.is-sub { @apply pl-[3cqw]; color: var(--sl-dim, #8b98a8); font-size: 1.8cqw; }
+  .nyx-slide .nyx-slide-body li.is-sub::before { content: "\2013  "; color: var(--sl-mute, #566373); }
+  .nyx-slide .nyx-slide-num { @apply absolute bottom-[3%] right-[4%] font-bold; color: var(--sl-accent2, #3fb2ef); font-size: 1.5cqw; }
+  .nyx-slide.is-title::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    background: linear-gradient(90deg, var(--sl-accent, #1793d1) 0 1.65%, transparent 1.65% 72%,
+      color-mix(in srgb, var(--sl-panel, #121923) var(--sl-panel-alpha, 100%), transparent) 72%);
+  }
+  :is(.has-bg-image .nyx-slide, .nyx-slide.has-bg-image).is-title { --sl-panel-alpha: 72%; }
+  .nyx-slide.is-title .nyx-slide-title { top: 32%; font-size: 5.2cqw; right: 30%; }
+  .nyx-slide.is-title .nyx-slide-kicker { @apply absolute font-bold; color: var(--sl-accent2, #3fb2ef); left: 6.7%; top: 22%; font-size: 1.7cqw; letter-spacing: 0.08em; }
+  .nyx-slide.is-title .nyx-slide-body { top: 60%; right: 30%; color: var(--sl-dim, #8b98a8); }
+  .nyx-slide.is-title .nyx-slide-body li::before { content: ""; }
+  .nyx-thumb { @apply cursor-pointer border border-transparent p-0.5 transition-colors hover:border-line2; }
+  .nyx-thumb.is-active { @apply border-arch; }
+
+  /* file manager */
+  .nyx-drop { @apply relative; }
+  .nyx-drop.is-over::after {
+    content: "drop files to upload \2014 they are scanned before entering the workspace";
+    @apply absolute inset-0 z-20 grid place-items-center border-2 border-dashed border-arch bg-void/85 text-[13px] text-arch2;
+  }
+  .nyx-tab { @apply border-b-2 border-transparent px-3 py-1.5 text-dim hover:text-fg; }
+  .nyx-tab.is-active { @apply border-arch text-arch2; }
+
+  /* toolbars, fullscreen */
+  .nyx-toolbar { @apply flex flex-wrap items-center gap-1.5; }
+  #doc-stage:fullscreen, #sheet-stage:fullscreen { background-color: var(--color-base); overflow: auto; }
+  #doc-stage:fullscreen { padding: 2.5rem 1rem; }
+  #sheet-stage:fullscreen #grid-wrap { max-height: calc(100vh - 150px); }
+
+  /* presenter */
+  .nyx-present { @apply fixed inset-0 z-[100] grid place-items-center outline-none; background-color: #000; cursor: default; }
+  .nyx-present.is-idle { cursor: none; }
+  .nyx-present-frame { width: min(100vw, calc(100vh * 16 / 9)); }
+  .nyx-present-frame .nyx-slide { border-width: 0; }
+  .nyx-present-counter, .nyx-present-hint { @apply absolute bottom-3 text-[11.5px] transition-opacity duration-500; color: rgb(255 255 255 / 0.62); }
+  .nyx-present-counter { right: 1rem; font-family: var(--font-mono); }
+  .nyx-present-hint { left: 1rem; color: rgb(255 255 255 / 0.4); }
+  .nyx-present.is-idle .nyx-present-counter, .nyx-present.is-idle .nyx-present-hint { opacity: 0; }
+  .nyx-present-bar { @apply absolute inset-x-0 bottom-0 h-[3px]; background-color: rgb(255 255 255 / 0.1); }
+  .nyx-present-bar > span { @apply block h-full transition-[width] duration-300; background-color: var(--sl-accent, #1793d1); }
+  .nyx-present-notes {
+    @apply absolute inset-x-[8%] bottom-9 max-h-[32vh] overflow-y-auto p-3 text-[15px] whitespace-pre-wrap;
+    background-color: rgb(0 0 0 / 0.82);
+    border: 1px solid rgb(255 255 255 / 0.15);
+    color: rgb(255 255 255 / 0.92);
+  }
+  .nyx-present-blank { @apply absolute inset-0 z-10; }
+
+  /* background picture picker + design dialog */
+  .nyx-pick-grid { @apply grid gap-2; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+  .nyx-pick-grid.is-page { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); }
+  .nyx-pick-tile { @apply relative overflow-hidden border-2 border-line bg-panel3 p-0 transition-colors hover:border-line2; }
+  .nyx-pick-grid.is-slide .nyx-pick-tile { aspect-ratio: 16 / 9; }
+  .nyx-pick-grid.is-page .nyx-pick-tile { aspect-ratio: 3 / 4; }
+  .nyx-pick-tile img { @apply h-full w-full object-cover; }
+  .nyx-pick-tile.is-selected { @apply border-arch2; box-shadow: 0 0 0 2px var(--color-arch); }
+  .nyx-pick-tile.is-empty { @apply grid place-items-center; }
+  .nyx-pick-wait { @apply flex flex-col items-center gap-1.5 text-[11px] text-mute; }
+  .nyx-pick-name { @apply absolute inset-x-0 bottom-0 truncate bg-void/75 px-1 text-[10px] text-dim; }
+  .nyx-swatches { @apply grid grid-cols-2 gap-2 sm:grid-cols-4; }
+  .nyx-swatch { @apply relative h-14 border-2 border-line text-left transition-colors hover:border-line2; }
+  .nyx-swatch.is-active { @apply border-arch2; box-shadow: 0 0 0 2px var(--color-arch); }
+  .nyx-swatch-label { @apply absolute bottom-1 left-1.5 text-[10.5px] font-bold; text-shadow: 0 1px 2px rgb(0 0 0 / 0.35); }
+  .nyx-color { @apply h-8 w-12 cursor-pointer border border-line2 bg-transparent p-0.5; }
+  .nyx-color:disabled { @apply cursor-not-allowed opacity-50; }
+  .nyx-design-thumb { @apply grid w-full place-items-center overflow-hidden border border-line bg-panel3; }
+  .nyx-design-thumb img { @apply h-full w-full object-cover; }
+  .nyx-paper.nyx-design-sample { @apply max-w-none px-4 py-3 shadow-none; min-height: 0; font-size: 11px; line-height: 1.45; }
+  .nyx-paper.nyx-design-sample.nyx-md h1 { @apply mb-1.5 pb-1 text-[16px]; }
+  .nyx-paper.nyx-design-sample.nyx-md h2 { @apply mt-2 text-[13px]; }
+  .nyx-paper.nyx-design-sample table { @apply mt-1.5 text-[10.5px]; }
+}

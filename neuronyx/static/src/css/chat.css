@@ -1,0 +1,49 @@
+/* chat pictures: the attachment tray, pictures in messages, the lightbox and the drop zone */
+@layer components {
+  .nyx-attach-tray { @apply mb-2 flex flex-wrap gap-2; }
+  .nyx-attach { @apply relative h-20 w-20 overflow-hidden border border-line2 bg-panel3; }
+  .nyx-attach img { @apply h-full w-full object-cover; }
+  .nyx-attach.is-error { @apply border-bad/70; }
+  .nyx-attach.is-error img { @apply opacity-35; }
+  .nyx-attach-status { @apply absolute inset-x-0 bottom-0 flex items-center gap-1 truncate bg-void/85 px-1 py-0.5 text-[10px] text-dim; }
+  .nyx-attach-status.is-bad { @apply text-bad; }
+  .nyx-attach-remove {
+    @apply absolute top-0.5 right-0.5 grid h-5 w-5 place-items-center rounded-full bg-void/85 text-[11px] text-fg transition-colors hover:bg-bad hover:text-void;
+  }
+  .nyx-msg-images { @apply mb-1.5 grid max-w-[560px] grid-cols-2 gap-1.5 sm:grid-cols-3; }
+  .nyx-msg-images.is-single { @apply max-w-[420px] grid-cols-1; }
+  .nyx-msg-image { @apply block w-full overflow-hidden border border-line2 bg-panel3 p-0 transition-colors hover:border-arch2; cursor: zoom-in; max-height: 380px; }
+  .nyx-msg-image img { @apply h-full w-full object-cover; }
+  .nyx-msg-images.is-single .nyx-msg-image img { object-fit: contain; }
+  .nyx-lightbox { @apply fixed inset-0 z-[95] grid place-items-center outline-none; background-color: rgb(0 0 0 / 0.9); }
+  .nyx-lightbox-img { max-width: 94vw; max-height: 86vh; object-fit: contain; box-shadow: 0 12px 48px rgb(0 0 0 / 0.6); }
+  .nyx-lightbox-caption { @apply absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-3 text-[12px]; color: rgb(255 255 255 / 0.8); }
+  .nyx-lightbox-link { color: var(--color-arch2); }
+  .nyx-lightbox-nav {
+    @apply absolute top-1/2 grid h-14 w-11 -translate-y-1/2 place-items-center text-[32px] leading-none transition-colors;
+    background-color: rgb(255 255 255 / 0.06);
+    color: rgb(255 255 255 / 0.78);
+  }
+  .nyx-lightbox-nav:hover { background-color: rgb(255 255 255 / 0.16); }
+  .nyx-lightbox-nav.is-prev { left: 1rem; }
+  .nyx-lightbox-nav.is-next { right: 1rem; }
+  .nyx-lightbox-close { @apply absolute top-3 right-4 text-[20px]; color: rgb(255 255 255 / 0.78); }
+  .nyx-chat-drop { @apply relative; }
+  .nyx-chat-drop.is-over::after {
+    content: "drop pictures so NYX can see them \2014 they are malware-scanned first";
+    @apply absolute inset-0 z-20 grid place-items-center border-2 border-dashed border-arch bg-void/85 text-[13px] text-arch2;
+  }
+
+  /* live talk: compact tray, pictures in the transcript */
+  .nyx-attach.is-compact { @apply h-14 w-14; }
+  .nyx-live-log-pictures { @apply mt-1 flex flex-wrap gap-1; }
+  .nyx-live-log-pictures img { @apply h-12 w-12 border border-line2 object-cover; }
+
+  /* camera snapshot */
+  .nyx-camera { @apply fixed inset-0 z-[96] flex flex-col items-center justify-center gap-3 p-4; background-color: rgb(0 0 0 / 0.9); }
+  .nyx-camera-frame { @apply relative grid w-[min(960px,100%)] place-items-center overflow-hidden border border-line2 bg-void; aspect-ratio: 16 / 9; }
+  .nyx-camera-video { @apply h-full w-full object-contain; }
+  .nyx-camera-note { @apply absolute text-[13px] text-dim; }
+  .nyx-camera-bar { @apply flex gap-2; }
+  .nyx-camera-hint { @apply max-w-xl text-center text-[11px]; color: rgb(255 255 255 / 0.55); }
+}

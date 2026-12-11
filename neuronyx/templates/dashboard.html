@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block content %}
+<div class="grid grid-cols-1 gap-3 xl:grid-cols-3">
+  {% call ui.window("neofetch", "~", "console", "xl:col-span-2") %}
+  <div class="grid gap-4 md:grid-cols-[auto_1fr]">
+    <pre class="nyx-glow text-[11.5px] leading-[1.25] text-arch2 select-none" aria-hidden="true">
+            /\
+           /  \        <span class="text-cyan">o</span>---<span class="text-cyan">o</span>
+          /    \      / \ / \
+         /  /\  \    <span class="text-cyan">o</span>---<span class="text-cyan">o</span>---<span class="text-cyan">o</span>
+        /  /  \  \    \ / \ /
+       /  / NX \  \    <span class="text-cyan">o</span>---<span class="text-cyan">o</span>
+      /  /______\  \
+     /______________\   neural kernel</pre>
+    <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[12.5px]" id="neofetch">
+      <dt class="text-arch2 font-bold">{{ username }}@neuronyx</dt><dd class="text-mute">loading&hellip;</dd>
+    </dl>
+  </div>
+  <div class="mt-3 flex flex-wrap gap-1" aria-hidden="true">
+    <span class="h-3 w-6 bg-void"></span><span class="h-3 w-6 bg-bad"></span><span class="h-3 w-6 bg-ok"></span><span class="h-3 w-6 bg-warn"></span>
+    <span class="h-3 w-6 bg-arch"></span><span class="h-3 w-6 bg-violet"></span><span class="h-3 w-6 bg-cyan"></span><span class="h-3 w-6 bg-fg"></span>
+  </div>
+  {% endcall %}
+
+  {% call ui.window("systemctl status", "/sys", "server") %}
+  <ul class="space-y-1.5 text-[12.5px]" id="dash-services"><li class="text-mute">probing services&hellip;</li></ul>
+  <div class="mt-3 border-t border-line pt-2 text-[11.5px] text-dim" id="dash-routing"></div>
+  {% endcall %}
+
+  <section class="xl:col-span-3 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8" aria-label="Launcher">
+    {% for href, label, icon_name, hint in [
+      ("/chat", "chat", "chat-message", "text + memory"),
+      ("/live", "live talk", "microphone", "voice, hands-free"),
+      ("/immersive", "immersive", "virtual-reality", "WebXR / Quest 3"),
+      ("/terminal", "terminal", "console", "talk in a shell"),
+      ("/office", "office", "document", "docs, sheets, slides"),
+      ("/media", "media", "musical-notes", "music & video"),
+      ("/mail", "mail", "new-post", "AI e-mail"),
+      ("/planner", "planner", "route", "trips & business"),
+    ] %}
+    <a href="{{ href }}" class="group nyx-card flex flex-col items-start gap-2 no-underline transition-colors hover:border-arch">
+      {{ icon(icon_name, 26, "3fb2ef", cls="transition-transform group-hover:-translate-y-0.5") }}
+      <span class="font-bold text-fg">{{ label }}</span><span class="text-[11px] text-mute">{{ hint }}</span>
+    </a>
+    {% endfor %}
+  </section>
+
+  {% call ui.window("memory suggests", "~/.nyx/memory", "brain") %}
+  <div class="flex flex-col gap-1.5" id="dash-suggestions"><span class="text-mute">thinking&hellip;</span></div>
+  {% endcall %}
+
+  {% call ui.window("today", "~/tasks", "todo-list") %}
+  <div id="dash-today" class="space-y-1 text-[12.5px]"><span class="text-mute">loading&hellip;</span></div>
+  {% endcall %}
+
+  {% call ui.window("recent sessions", "~/chat", "chat") %}
+  <ul id="dash-recent" class="space-y-1 text-[12.5px]"><li class="text-mute">loading&hellip;</li></ul>
+  {% endcall %}
+
+  {% call ui.window("pending proposals", "~/actions", "checklist", "xl:col-span-2") %}
+  <p class="mb-2 text-[11.5px] text-mute">Tasks the AI prepared while you were away (or in another tab) wait here until you accept or decline them.</p>
+  <div id="dash-actions" class="flex flex-col gap-2"><span class="text-mute">loading&hellip;</span></div>
+  {% endcall %}
+
+  {% call ui.window("htop", "/proc", "activity-history") %}
+  <div id="dash-jobs" class="space-y-1 text-[12px]"><span class="text-mute">loading&hellip;</span></div>
+  {% endcall %}
+</div>
+{% endblock %}

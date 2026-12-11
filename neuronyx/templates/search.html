@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block content %}
+<div class="mx-auto max-w-5xl space-y-3">
+  {% call ui.window("semantic search across every conversation", "~/search", "search") %}
+  <form id="search-form" class="flex gap-2">
+    <span class="pt-1.5 text-ok">grep -ai</span>
+    <input class="nyx-input" name="q" id="search-q" value="{{ query }}" placeholder="what did I say about my trip? / the python bug from last week&hellip;" maxlength="500" autofocus aria-label="Search query" data-page-search>
+    <button class="nyx-btn nyx-btn-primary" type="submit">{{ icon("search", 14, "06080c") }} search</button>
+  </form>
+  <p class="mt-2 text-[11px] text-mute">EmbeddingGemma vectors (pgvector, cosine) fused with PostgreSQL full-text ranking. Covers chat, live voice, terminal and API sessions.</p>
+  {% endcall %}
+  <div id="search-meta" class="text-[11.5px] text-dim"></div>
+  <div class="grid gap-3 lg:grid-cols-[minmax(0,1fr)_280px]">
+    <ol id="search-results" class="space-y-2"></ol>
+    <aside class="space-y-3">
+      <div class="nyx-card"><div class="nyx-section-title">notes</div><ul id="search-notes" class="space-y-1 text-[12px]"></ul></div>
+      <div class="nyx-card"><div class="nyx-section-title">memories</div><ul id="search-facts" class="space-y-1 text-[12px]"></ul></div>
+    </aside>
+  </div>
+</div>
+{{ ui.page_data({"query": query}) }}
+{% endblock %}

@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block main_class %}!p-0{% endblock %}
+{% block content %}
+<div class="grid h-full min-h-0 grid-cols-1 lg:grid-cols-[230px_minmax(0,1fr)] xl:grid-cols-[230px_minmax(0,1fr)_320px]">
+  <aside class="hidden min-h-0 flex-col border-r border-line bg-void/60 lg:flex" aria-label="Documents">
+    <div class="flex items-center gap-2 border-b border-line p-2">
+      {{ icon("microsoft-word-2019", 20, style="color", alt="Word") }}<span class="font-bold">Word</span>
+      <button class="nyx-btn nyx-btn-sm ml-auto" id="file-new" type="button">+ new</button>
+    </div>
+    <ul id="file-list" class="min-h-0 flex-1 space-y-0.5 overflow-y-auto p-1 text-[12.5px]"></ul>
+  </aside>
+
+  <section class="flex min-h-0 flex-col">
+    <header class="flex flex-wrap items-center gap-2 border-b border-line bg-panel2/80 px-3 py-1.5">
+      <span class="text-arch2">~/office/word/</span><strong id="file-name" class="truncate">no document open</strong>
+      <span class="nyx-badge" id="file-version" hidden></span>
+      <span class="ml-auto flex flex-wrap gap-1.5">
+        <button class="nyx-btn nyx-btn-sm" id="doc-design" type="button" disabled>{{ icon("color-palette", 13) }} design</button>
+        <button class="nyx-btn nyx-btn-sm" id="doc-fullscreen" type="button" aria-pressed="false" disabled>{{ icon("full-screen", 13) }} fullscreen</button>
+        <button class="nyx-btn nyx-btn-sm" id="doc-edit" type="button" disabled>{{ icon("edit", 13) }} edit</button>
+        <button class="nyx-btn nyx-btn-sm nyx-btn-primary" id="doc-save" type="button" hidden>{{ icon("save", 13, "06080c") }} save version</button>
+        <button class="nyx-btn nyx-btn-sm nyx-btn-ghost" id="doc-cancel" type="button" hidden>cancel</button>
+        <a class="nyx-btn nyx-btn-sm" id="file-download" href="#" download data-no-pjax hidden>{{ icon("download", 13) }} .docx</a>
+      </span>
+    </header>
+    <div class="min-h-0 flex-1 overflow-y-auto bg-void/40 p-3 md:p-8" id="doc-stage">
+      <div id="doc-empty">{{ ui.empty("Pick a document on the left, create a blank one, or let the AI write one for you.", "document") }}</div>
+      <article class="nyx-paper nyx-md" id="doc-paper" hidden></article>
+      <div id="doc-editor" class="mx-auto max-w-[900px] space-y-2" hidden>
+        <p class="nyx-note">Saving from Markdown rebuilds the document with NEURONYX styling (your theme and background stay); complex formatting from other editors may be simplified. Every save is a new version you can restore.</p>
+        <div class="nyx-toolbar" id="doc-tools" role="toolbar" aria-label="Table tools">
+          <span class="text-[11px] text-mute">table</span>
+          <button class="nyx-btn nyx-btn-sm" type="button" data-table="insert">{{ icon("insert-table", 13) }} insert</button>
+          <button class="nyx-btn nyx-btn-sm" type="button" data-table="row-above" title="insert row above (Alt+Shift+↑)">{{ icon("add-row", 13) }} row above</button>
+          <button class="nyx-btn nyx-btn-sm" type="button" data-table="row-below" title="insert row below (Alt+Shift+↓)">{{ icon("add-row", 13) }} row below</button>
+          <button class="nyx-btn nyx-btn-sm" type="button" data-table="col-left" title="insert column left (Alt+Shift+←)">{{ icon("add-column", 13) }} col left</button>
+          <button class="nyx-btn nyx-btn-sm" type="button" data-table="col-right" title="insert column right (Alt+Shift+→)">{{ icon("add-column", 13) }} col right</button>
+          <button class="nyx-btn nyx-btn-sm nyx-btn-ghost" type="button" data-table="row-delete" title="delete row (Alt+Shift+Delete)">{{ icon("delete-row", 13) }} row</button>
+          <button class="nyx-btn nyx-btn-sm nyx-btn-ghost" type="button" data-table="col-delete" title="delete column (Alt+Shift+Backspace)">{{ icon("delete-column", 13) }} col</button>
+          <span class="ml-auto text-[10.5px] text-mute">put the cursor in a table row · right-click a row for more</span>
+        </div>
+        <textarea id="doc-markdown" class="nyx-textarea min-h-[62vh]" spellcheck="true" aria-label="Document Markdown"></textarea>
+      </div>
+    </div>
+  </section>
+
+  {% with kind="docx", kind_label=".docx", ai_placeholder="make the tone more formal and add a short conclusion", gen_placeholder="write a cover letter for a junior data analyst role" %}
+  {% include "_office_side.html" %}
+  {% endwith %}
+</div>
+{{ ui.page_data({"file_id": file_id, "kind": kind}) }}
+{% endblock %}

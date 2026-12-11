@@ -1,0 +1,88 @@
+<!doctype html>
+{% set ui_theme = theme | default("dark") %}
+<html lang="en" data-theme="{{ ui_theme }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="{{ 'light dark' if ui_theme == 'system' else ui_theme }}">
+  {% if ui_theme == "system" %}<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#06080c">{% else %}<meta name="theme-color" content="{{ '#ffffff' if ui_theme == 'light' else '#06080c' }}">{% endif %}
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <meta name="nyx-user" content="{{ username }}">
+  <title>{% block title %}{{ title | default("NEURONYX") }}{% endblock %} &middot; NEURONYX</title>
+  <link rel="icon" type="image/svg+xml" href="/static/img/logo.svg">
+  <link rel="preload" href="/static/vendor/fonts/jetbrains-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="{{ asset('css/app.css') }}">
+  <script type="module" nonce="{{ csp_nonce }}" src="{{ asset('js/app.js') }}"></script>
+</head>
+<body class="{% block body_class %}{% endblock %}">
+  <canvas id="nyx-ambient" aria-hidden="true"></canvas>
+  {% block shell %}
+  <div class="nyx-shell">
+    <header class="nyx-bar overflow-hidden" id="nyx-bar">
+      <button class="nyx-btn nyx-btn-ghost nyx-btn-sm md:hidden" id="nyx-menu" aria-label="Menu">{{ icon("menu", 16) }}</button>
+      <a href="/" class="nyx-brand shrink-0 no-underline" aria-label="NEURONYX home">
+        <img src="/static/img/logo.svg" width="22" height="22" alt="" class="shrink-0"><span class="nyx-glow">NEURONYX</span><span class="hidden text-mute font-normal tracking-normal lg:inline">//tty0</span>
+      </a>
+      <nav class="hidden shrink-0 items-center lg:flex" aria-label="Workspaces">
+        {% for path, label, icon_name, hotkey in nav %}{% if hotkey %}
+        <a href="{{ path }}" class="nyx-ws no-underline {% if current_path == path or (path != '/' and current_path.startswith(path)) %}is-active{% endif %}" data-nav="{{ path }}">{{ hotkey }}:{{ label }}</a>
+        {% endif %}{% endfor %}
+      </nav>
+      <div class="mx-auto min-w-0 flex-1 truncate text-center text-dim" id="nyx-window-title">{{ title | default("") }}</div>
+      <div class="flex min-w-0 shrink-0 items-center gap-3" id="nyx-tray">
+        <span class="hidden max-w-[38vw] items-center gap-2 overflow-hidden 2xl:flex" id="nyx-lights" title="Model and service status"></span>
+        <a href="/jobs" class="flex items-center gap-1.5 text-dim no-underline hover:text-fg" id="nyx-jobs" title="Background tasks">
+          <span class="nyx-dot" id="nyx-jobs-dot"></span><span id="nyx-jobs-count">0</span>
+        </a>
+        <button class="nyx-btn nyx-btn-ghost nyx-btn-sm px-1.5" id="nyx-shot" type="button" aria-label="Take a screenshot" title="Screenshot of the app (Alt+Shift+S)">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
+        <button class="nyx-btn nyx-btn-ghost nyx-btn-sm hidden px-1.5 text-[15px] leading-none sm:inline-flex" id="nyx-keys" type="button" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">&#9000;</button>
+        <button class="nyx-btn nyx-btn-ghost nyx-btn-sm nyx-theme-btn px-1.5" id="nyx-theme" type="button" aria-label="Theme: {{ ui_theme }} (switch)" title="Theme: {{ ui_theme }} &middot; click to switch (T T)">
+          <svg class="nyx-ti nyx-ti-dark" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.2A8.5 8.5 0 1 1 9.8 3.5a6.8 6.8 0 0 0 10.7 10.7z"/></svg>
+          <svg class="nyx-ti nyx-ti-light" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2v2.2M12 19.8V22M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2 12h2.2M19.8 12H22M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"/></svg>
+          <svg class="nyx-ti nyx-ti-system" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none"/></svg>
+        </button>
+        <button class="relative nyx-btn nyx-btn-ghost nyx-btn-sm" id="nyx-bell" aria-label="Notifications">
+          {{ icon("bell", 15) }}<span class="absolute -top-1 -right-1 hidden min-w-4 bg-arch px-1 text-[10px] text-void" id="nyx-bell-count">0</span>
+        </button>
+        <span class="tabular-nums text-dim" id="nyx-clock">--:--</span>
+        <button class="nyx-btn nyx-btn-ghost nyx-btn-sm" id="nyx-logout" title="Sign out">{{ icon("logout-rounded", 15) }}</button>
+      </div>
+    </header>
+
+    <div class="flex min-h-0">
+      <nav class="nyx-sidebar" id="nyx-sidebar" aria-label="Main">
+        {% for path, label, icon_name, hotkey in nav %}
+        <a href="{{ path }}" data-nav="{{ path }}" class="nyx-nav {% if current_path == path or (path != '/' and current_path.startswith(path)) %}is-active{% endif %}">
+          {{ icon(icon_name, 17, "8b98a8") }}<span>{{ label }}</span>{% if hotkey %}<span class="nyx-key">M-{{ hotkey }}</span>{% endif %}
+        </a>
+        {% endfor %}
+        <div class="mt-auto border-t border-line pt-2 text-[10.5px] leading-snug text-mute">
+          <a href="/legal" class="text-mute">legal &middot; no liability</a><br>
+          <a href="{{ author_github }}" rel="noopener noreferrer" target="_blank" class="text-mute">@{{ author_github.rstrip('/').split('/')[-1] }}</a>
+        </div>
+      </nav>
+
+      <main id="app-main" class="nyx-main {% block main_class %}{% endblock %}" data-page="{{ page | default('') }}" data-title="{{ title | default('') }}"{% if page | default('') in ("immersive",) %} data-theme="dark"{% endif %}>
+        {% block content %}{% endblock %}
+        {% block page_data %}{% endblock %}
+      </main>
+    </div>
+
+    <footer class="nyx-footer">
+      <span class="text-warn">&#9888; AI output may be inaccurate. Provided &ldquo;AS IS&rdquo;, no warranty, no liability &mdash; <a href="/legal">read terms</a>.</span>
+      <span>&copy; {{ year }} NEURONYX by <a href="{{ author_github }}" rel="noopener noreferrer" target="_blank">{{ author_name }} ({{ author_github.rstrip('/').split('/')[-1] }})</a></span>
+      <span class="ml-auto"><a href="https://icons8.com" rel="noopener noreferrer" target="_blank" class="text-mute">Icons by Icons8</a></span>
+    </footer>
+  </div>
+  {% endblock %}
+
+  <div id="nyx-player-root"></div>
+  <div id="nyx-pip-root"></div>
+  <div class="nyx-popups" id="nyx-popups" aria-live="polite"></div>
+  <div class="nyx-toasts" id="nyx-toasts" aria-live="polite"></div>
+</body>
+</html>

@@ -1,0 +1,43 @@
+{# Shared UI macros. Use: {% import "_macros.html" as ui %} #}
+
+{% macro window(title, path="~", icon_name=None, cls="", body_cls="", id=None) -%}
+<section class="nyx-window {{ cls }}"{% if id %} id="{{ id }}"{% endif %}>
+  <div class="nyx-titlebar">
+    {% if icon_name %}{{ icon(icon_name, 14, "3fb2ef") }}{% endif %}
+    <span class="nyx-path">{{ path }}</span><span class="text-mute">&mdash;</span><span>{{ title }}</span>
+    <span class="nyx-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+  </div>
+  <div class="nyx-body {{ body_cls }}">{{ caller() }}</div>
+</section>
+{%- endmacro %}
+
+{% macro empty(message, icon_name="sparkling") -%}
+<div class="nyx-empty">{{ icon(icon_name, 36, "566373") }}<p>{{ message }}</p></div>
+{%- endmacro %}
+
+{% macro liability(kind="general") -%}
+<div class="nyx-warning-red" role="alert">
+  {% if kind == "media" %}
+  <strong>NO LIABILITY &mdash; YOUR CONTENT, YOUR RESPONSIBILITY.</strong>
+  Only upload music, movies, shows or videos that you own or have the legal right to use.
+  The developers of NEURONYX accept no liability or responsibility whatsoever for content you upload, store or play,
+  or for any copyright or licensing violation. You alone are responsible for the files you add.
+  {% elif kind == "voice" %}
+  <strong>CONSENT REQUIRED &mdash; NO LIABILITY.</strong>
+  Only upload a voice you own or have explicit, informed permission to clone. Impersonating people is illegal in many places.
+  The developers accept no liability or responsibility for how cloned voices, photos or personas are used.
+  {% elif kind == "mail" %}
+  <strong>REVIEW BEFORE SENDING &mdash; NO LIABILITY.</strong>
+  AI-written e-mails can be wrong, rude or inaccurate. You are solely responsible for every message you send.
+  {% else %}
+  <strong>NO WARRANTY &middot; NO LIABILITY.</strong>
+  AI output can be wrong. NEURONYX is provided &ldquo;as is&rdquo; and its developers accept no responsibility for any use of it.
+  {% endif %}
+</div>
+{%- endmacro %}
+
+{% macro page_data(data) -%}
+{# A hidden div, not <script type="application/json">: PJAX re-inserts <main> with importNode, and under
+   require-trusted-types-for 'script' Chrome blocks script elements whose text was not set via TrustedScript. #}
+<div id="page-data" hidden>{{ data | tojson }}</div>
+{%- endmacro %}

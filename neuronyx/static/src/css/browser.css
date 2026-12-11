@@ -1,0 +1,330 @@
+/* built-in browser: tab strip, address bar, reader typography, search results, start page (theme variables only) */
+@layer components {
+  .nyx-web-tabs { @apply flex items-end gap-0.5 overflow-x-auto border-b border-line bg-void/50 px-1.5 pt-1.5; scrollbar-width: thin; }
+  .nyx-web-tab {
+    @apply relative flex max-w-[220px] min-w-[110px] flex-1 cursor-pointer items-center gap-1.5 border border-b-0 border-transparent bg-panel/60 px-2.5 py-1 text-[11.5px] text-dim transition-colors select-none hover:bg-panel2 hover:text-fg;
+    flex-basis: 160px;
+  }
+  .nyx-web-tab.is-active { @apply border-line2 bg-panel2 text-fg; }
+  .nyx-web-tab.is-active::after { content: ""; @apply absolute inset-x-0 top-0 h-[2px] bg-arch; }
+  .nyx-web-tab.is-dragging { @apply opacity-40; }
+  .nyx-web-tab:focus-visible { @apply outline outline-1 outline-arch2; }
+  .nyx-web-tab-title { @apply min-w-0 flex-1 truncate; }
+  .nyx-web-tab-spin { @apply !h-3 !w-3 flex-none; }
+  .nyx-web-tab-err { @apply grid h-3.5 w-3.5 flex-none place-items-center rounded-full bg-bad text-[9px] font-bold text-void; }
+  .nyx-web-tab-close { @apply grid h-4 w-4 flex-none place-items-center rounded-sm text-[13px] leading-none text-mute opacity-0 transition hover:bg-bad hover:text-void; }
+  .nyx-web-tab:hover .nyx-web-tab-close, .nyx-web-tab.is-active .nyx-web-tab-close, .nyx-web-tab-close:focus-visible { @apply opacity-100; }
+  .nyx-web-tab-new { @apply mb-0.5 grid h-6 w-7 flex-none place-items-center text-[16px] leading-none text-dim hover:bg-panel2 hover:text-fg; }
+
+  .nyx-web-bar { @apply flex items-center gap-1.5 border-b border-line bg-panel2/80 px-2 py-1.5; }
+  .nyx-web-address { @apply min-w-0 flex-1 !py-1 text-[12.5px]; }
+  .nyx-web-lock { @apply min-w-[2.6em] text-center text-[10.5px] text-mute; }
+  .nyx-web-lock.is-secure { @apply text-ok; }
+  .nyx-web-lock.is-plain { @apply text-warn; }
+
+  .nyx-web-head { @apply mb-5 border-b border-line pb-3; }
+  .nyx-web-title { @apply text-[25px] leading-tight font-bold text-fg; }
+  .nyx-web-meta { @apply mt-1.5 flex flex-wrap items-center gap-1.5 text-[11.5px] text-mute; }
+  .nyx-web-desc { @apply mt-2 text-[13.5px] text-dim; }
+  /* reader typography follows the reader display settings (--rd-*, see the end of this file) */
+  .nyx-reader .nyx-web-article { font-size: var(--rd-size, 15px); line-height: var(--rd-leading, 1.75); }
+  .nyx-web-article h1, .nyx-web-article h2 { @apply mt-7 mb-2 text-fg; font-size: 1.33em; line-height: 1.3; }
+  .nyx-web-article h3, .nyx-web-article h4 { @apply mt-5 mb-1.5 text-fg; font-size: 1.1em; line-height: 1.35; }
+  .nyx-reader .nyx-web-article code, .nyx-reader .nyx-web-article pre { font-size: 0.85em; }
+  .nyx-reader .nyx-web-article pre code { font-size: 1em; }
+  .nyx-reader .nyx-web-article table { font-size: 0.88em; }
+  .nyx-web-article p { @apply my-3; }
+  .nyx-web-article a { @apply text-arch2 underline decoration-arch/40 underline-offset-2 hover:decoration-arch2; }
+  .nyx-web-article table { @apply my-4; }
+  .nyx-web-ai { @apply border-l-2 border-arch/60 pl-2.5 text-[13px]; }
+
+  .nyx-web-results { @apply space-y-3.5; }
+  .nyx-web-results li { @apply border-b border-line pb-3; }
+  .nyx-web-result-title { @apply text-[15.5px] font-bold text-arch2 no-underline hover:underline; }
+  .nyx-web-result-url { @apply mt-0.5 truncate text-[11px] text-ok; }
+  .nyx-web-result-snippet { @apply mt-1 text-[13px] text-dim; }
+
+  .nyx-web-home { @apply py-6; }
+  .nyx-web-recent { @apply mt-2 space-y-1.5 text-[13px]; }
+  .nyx-web-recent a { @apply text-arch2; }
+  .nyx-web-loading { @apply flex items-center gap-2 py-10 text-dim; }
+  .nyx-web-error { @apply my-8 border border-bad/40 bg-bad/5 p-4; }
+  .nyx-web-error h2 { @apply mb-1 text-[16px] font-bold text-bad; }
+  .nyx-web-error a { @apply text-arch2; }
+
+  /* private tabs */
+  .nyx-web-tab.is-private { @apply bg-violet/10; }
+  .nyx-web-tab.is-private.is-active::after { @apply bg-violet; }
+  .nyx-web-tab-private { @apply flex-none rounded-sm bg-violet/20 px-1 text-[9.5px] tracking-wide text-violet uppercase; }
+  .nyx-web-lock.is-private { @apply text-violet; }
+
+  /* address field: star + suggestions */
+  .nyx-web-field { @apply relative min-w-0 flex-1; }
+  .nyx-web-field .nyx-web-address { @apply w-full pr-8; }
+  .nyx-web-star { @apply absolute top-1/2 right-1.5 -translate-y-1/2 px-1 text-[16px] leading-none text-mute transition-colors hover:text-warn disabled:opacity-30; }
+  .nyx-web-star.is-on { @apply text-warn; }
+  .nyx-web-suggest { @apply absolute inset-x-0 top-full z-30 mt-1 max-h-80 overflow-y-auto border border-line2 bg-panel2 py-1 shadow-xl; }
+  .nyx-web-sug { @apply flex cursor-pointer items-center gap-2 px-2.5 py-1.5 text-[12.5px] text-fg; }
+  .nyx-web-sug.is-on, .nyx-web-sug:hover { @apply bg-arch/20; }
+  .nyx-web-sug-kind { @apply w-4 flex-none text-center text-warn; }
+  .nyx-web-sug-url { @apply flex-none truncate text-[11px] text-mute; max-width: 40%; }
+
+  /* downloads indicator */
+  #web-dl { @apply relative; }
+  .nyx-web-dl-count { @apply absolute -top-1 -right-1 grid h-4 min-w-4 place-items-center rounded-full bg-arch px-1 text-[9.5px] font-bold text-void; }
+
+  /* bookmarks bar */
+  .nyx-web-bookmarks { @apply flex min-h-[30px] items-center gap-1 overflow-x-auto border-b border-line bg-panel/60 px-2 py-1 text-[11.5px]; scrollbar-width: thin; }
+  .nyx-web-mark { @apply max-w-[180px] flex-none truncate rounded-sm px-2 py-0.5 text-dim no-underline hover:bg-panel3 hover:text-fg; }
+  .nyx-web-mark.is-folder { @apply text-fg; }
+  .nyx-web-mark.is-all { @apply ml-auto text-mute; }
+
+  /* history / bookmarks / downloads */
+  .nyx-web-internal { @apply space-y-4; }
+  .nyx-web-rows { @apply divide-y divide-line border-y border-line; }
+  .nyx-web-rows > li { @apply flex items-start gap-3 py-2; }
+  .nyx-web-row-time { @apply w-[4.6rem] flex-none pt-0.5 text-right text-[11px] whitespace-nowrap text-mute tabular-nums; }
+  .nyx-web-row-link { @apply block truncate text-[13.5px] text-arch2 no-underline hover:underline; }
+  .nyx-web-row-sub { @apply text-[11px] text-mute; }
+  .nyx-web-row-x { @apply grid h-6 w-6 flex-none place-items-center rounded-sm text-[15px] text-mute hover:bg-bad hover:text-void; }
+
+  /* a file (not a page) */
+  .nyx-web-file { @apply my-6 flex gap-4 border border-line2 bg-panel/60 p-4; }
+  .nyx-web-file-icon { @apply grid h-16 w-14 flex-none place-items-center border border-line2 bg-panel3 text-[12px] font-bold text-arch2; }
+
+  /* reading list: toolbar, rows, the saved-copy banner */
+  #web-rl, #web-later { @apply relative; }
+  #web-later.is-on { @apply text-arch2; }
+  .nyx-web-lock.is-saved { @apply text-arch2; }
+  .nyx-web-rrow { @apply outline-none; }
+  .nyx-web-rrow:focus-visible, .nyx-web-rrow:focus-within { @apply bg-arch/5; }
+  .nyx-web-rrow:focus-visible { box-shadow: inset 2px 0 0 var(--color-arch); }
+  .nyx-web-rrow.is-selected { @apply bg-arch/10; }
+  .nyx-web-rrow.is-read .nyx-web-row-link { @apply text-dim; }
+  .nyx-web-rrow input[type="checkbox"] { @apply mt-1 flex-none; accent-color: var(--color-arch); }
+  .nyx-web-row-excerpt { @apply line-clamp-2 text-[12px] text-dim; }
+  .nyx-web-rprog { @apply h-1 max-w-[18rem]; }
+  .nyx-web-rsum > summary { @apply cursor-pointer text-[11.5px] text-arch2 select-none; }
+  .nyx-web-rsum .nyx-md { @apply mt-1.5 border-l-2 border-arch/50 pl-2.5 text-[12.5px]; }
+  .nyx-web-bulk { @apply flex flex-wrap items-center gap-2 border border-arch/40 bg-arch/5 px-2.5 py-1.5 text-[12px]; }
+  .nyx-web-saved-bar { @apply mb-4 flex flex-wrap items-center gap-2 border border-arch/40 bg-arch/5 px-3 py-2 text-[12px] text-dim; }
+  .nyx-web-filter { @apply flex flex-wrap gap-1; }
+  .nyx-web-filter button[aria-pressed="true"] { @apply border-arch bg-arch/15 text-fg; }
+
+  /* reader display popover ("Aa") */
+  .nyx-web-aa { @apply font-bold tracking-tight; font-family: Georgia, "Times New Roman", serif; }
+  .nyx-web-pop { @apply fixed z-50 w-[23rem] max-w-[calc(100vw-1rem)] space-y-3 border border-line2 bg-panel2 p-3 text-[12px] shadow-xl; }
+  .nyx-web-seg { @apply flex flex-wrap gap-1; }
+  .nyx-web-seg-item { @apply flex cursor-pointer items-center gap-1.5 border border-line2 px-2 py-1 text-dim select-none hover:text-fg; }
+  .nyx-web-seg-item:has(input:checked) { @apply border-arch bg-arch/15 text-fg; }
+  .nyx-web-seg-item:has(input:focus-visible) { outline: 1px solid var(--color-arch2); outline-offset: 2px; }
+  .nyx-web-swatch { @apply inline-block h-3.5 w-3.5 flex-none border border-line2; }
+  .nyx-web-swatch[data-swatch="app"] { background: linear-gradient(135deg, var(--color-base) 0 50%, var(--color-fg) 50% 100%); }
+  .nyx-web-swatch[data-swatch="light"] { background: #ffffff; }
+  .nyx-web-swatch[data-swatch="sepia"] { background: #f4ecd8; }
+  .nyx-web-swatch[data-swatch="dark"] { background: #1b1e23; }
+  .nyx-web-swatch[data-swatch="black"] { background: #000000; }
+  .nyx-web-range { @apply min-w-0 flex-1; accent-color: var(--color-arch); }
+  .nyx-web-preview { @apply border border-line2 px-3 py-2; background-color: var(--rd-bg, var(--color-base)); color: var(--color-fg); }
+  .nyx-web-preview .nyx-web-col { font-family: var(--rd-font, inherit); }
+}
+
+/* ------------------------------------------------------------------ reader display
+   The reader area (#web-scroll) and the popover's preview carry class nyx-reader plus data-reader-font / -leading /
+   -width / -theme and an inline --rd-size (CSSOM, CSP-safe). Themes re-point the app's palette variables inside the
+   reader only, so every page, saved copy and list in it follows; the app chrome keeps its own theme. "match the
+   app" (no data-reader-theme) changes nothing. One block per theme: tests/test_browser.py reads these tokens and
+   checks WCAG AA contrast (body text, links, muted text, code) - keep them plain hex values. */
+@layer components {
+  .nyx-web-col { width: 100%; max-width: var(--rd-width, 48rem); margin-inline: auto; font-family: var(--rd-font, inherit); }
+  .nyx-reader[data-reader-width="narrow"] { --rd-width: 38rem; }
+  .nyx-reader[data-reader-width="medium"] { --rd-width: 48rem; }
+  .nyx-reader[data-reader-width="wide"] { --rd-width: 64rem; }
+  .nyx-reader[data-reader-font="sans"] { --rd-font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif; }
+  .nyx-reader[data-reader-font="serif"] { --rd-font: Charter, "Bitstream Charter", "Iowan Old Style", "Sitka Text", Cambria, Georgia, "Times New Roman", serif; }
+  .nyx-reader[data-reader-font="mono"] { --rd-font: var(--font-mono); }
+  .nyx-reader[data-reader-leading="compact"] { --rd-leading: 1.5; }
+  .nyx-reader[data-reader-leading="normal"] { --rd-leading: 1.75; }
+  .nyx-reader[data-reader-leading="relaxed"] { --rd-leading: 2; }
+  .nyx-reader .nyx-web-title { font-size: calc(var(--rd-size, 15px) * 1.65); }
+  .nyx-reader .nyx-web-desc { font-size: calc(var(--rd-size, 15px) * 0.9); }
+
+  .nyx-reader[data-reader-theme="light"] {
+    color-scheme: light;
+    --rd-bg: #ffffff;
+    --rd-code-bg: #f2f4f7;
+    --rd-code-fg: #0b6070;
+    --rd-quote: #0f6cbd;
+    --rd-selection: #b6d7f5;
+    --color-fg: #1f2328;
+    --color-dim: #454f5b;
+    --color-mute: #5b6673;
+    --color-arch2: #0a5c9e;
+    --color-arch: #0f6cbd;
+    --color-arch3: #08507d;
+    --color-cyan: #0b6070;
+    --color-void: #ffffff;
+    --color-base: #ffffff;
+    --color-panel: #f6f8fa;
+    --color-panel2: #f0f3f6;
+    --color-panel3: #e6ebf0;
+    --color-line: #d8dee6;
+    --color-line2: #c0c9d4;
+    --color-ok: #1a7f37;
+    --color-warn: #8a5c00;
+    --color-bad: #c9252d;
+    --color-violet: #6e40c9;
+  }
+  .nyx-reader[data-reader-theme="sepia"] {
+    color-scheme: light;
+    --rd-bg: #f4ecd8;
+    --rd-code-bg: #ebe0c5;
+    --rd-code-fg: #7a3410;
+    --rd-quote: #a0521d;
+    --rd-selection: #e3cf9f;
+    --color-fg: #3b2f22;
+    --color-dim: #5a4a37;
+    --color-mute: #6a5842;
+    --color-arch2: #8a3d0c;
+    --color-arch: #a0521d;
+    --color-arch3: #7a3410;
+    --color-cyan: #7a3410;
+    --color-void: #faf6ea;
+    --color-base: #f4ecd8;
+    --color-panel: #efe6cf;
+    --color-panel2: #ece2c9;
+    --color-panel3: #e4d8bb;
+    --color-line: #dccfb0;
+    --color-line2: #cbbb95;
+    --color-ok: #2f6b1f;
+    --color-warn: #7a5200;
+    --color-bad: #a3271d;
+    --color-violet: #6a3fa0;
+  }
+  .nyx-reader[data-reader-theme="dark"] {
+    color-scheme: dark;
+    --rd-bg: #1b1e23;
+    --rd-code-bg: #262a31;
+    --rd-code-fg: #8fe0ea;
+    --rd-quote: #4aa3e8;
+    --rd-selection: #2d4f73;
+    --color-fg: #d8dde3;
+    --color-dim: #aab3be;
+    --color-mute: #929ca8;
+    --color-arch2: #7cc0ff;
+    --color-arch: #4aa3e8;
+    --color-arch3: #2b6fa3;
+    --color-cyan: #8fe0ea;
+    --color-void: #15181c;
+    --color-base: #1b1e23;
+    --color-panel: #1f2329;
+    --color-panel2: #22262c;
+    --color-panel3: #2a2f37;
+    --color-line: #2e343c;
+    --color-line2: #3b424c;
+    --color-ok: #56c26a;
+    --color-warn: #e3b341;
+    --color-bad: #f47067;
+    --color-violet: #b39dfb;
+  }
+  .nyx-reader[data-reader-theme="black"] {
+    color-scheme: dark;
+    --rd-bg: #000000;
+    --rd-code-bg: #101317;
+    --rd-code-fg: #7ad8e4;
+    --rd-quote: #2f8fe0;
+    --rd-selection: #1f3b5c;
+    --color-fg: #d0d6dd;
+    --color-dim: #a2abb6;
+    --color-mute: #8a94a0;
+    --color-arch2: #5eaeff;
+    --color-arch: #2f8fe0;
+    --color-arch3: #1d5f99;
+    --color-cyan: #7ad8e4;
+    --color-void: #000000;
+    --color-base: #000000;
+    --color-panel: #07090b;
+    --color-panel2: #0b0d10;
+    --color-panel3: #13171c;
+    --color-line: #1a1f25;
+    --color-line2: #2a3038;
+    --color-ok: #3fb950;
+    --color-warn: #e3b341;
+    --color-bad: #f85149;
+    --color-violet: #a78bfa;
+  }
+
+  /* (doubled class: beats the light-mode patches in light.css, e.g. its fixed code background) */
+  .nyx-reader[data-reader-theme] { background-color: var(--rd-bg); color: var(--color-fg); }
+  .nyx-reader.nyx-reader[data-reader-theme] pre { background-color: var(--rd-code-bg); border-color: var(--color-line2); }
+  .nyx-reader.nyx-reader[data-reader-theme] code { background-color: var(--rd-code-bg); color: var(--rd-code-fg); }
+  .nyx-reader.nyx-reader[data-reader-theme] pre code { background-color: transparent; color: var(--color-fg); }
+  .nyx-reader.nyx-reader[data-reader-theme] blockquote { border-color: var(--rd-quote); color: var(--color-dim); }
+  .nyx-reader.nyx-reader[data-reader-theme] .nyx-note { background-color: var(--color-panel2); color: var(--color-dim); }
+  .nyx-reader.nyx-reader[data-reader-theme] ::selection { background: var(--rd-selection); color: var(--color-fg); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .nyx-reader, .nyx-web-preview { transition: background-color 0.18s ease, color 0.18s ease; }
+}
+
+/* ------------------------------------------------------------------ live view (Chromium engine) */
+@layer components {
+  .nyx-live { @apply absolute inset-0 overflow-hidden bg-void; }
+  .nyx-live-canvas { @apply block h-full w-full; cursor: default; touch-action: none; }
+  .nyx-live.is-picking .nyx-live-canvas { cursor: crosshair; }
+  .nyx-live-input { @apply absolute top-0 left-0 h-px w-px resize-none overflow-hidden border-0 p-0 opacity-0; }
+  .nyx-live-overlay { @apply pointer-events-none absolute inset-0; }
+  .nyx-live-overlay > * { @apply pointer-events-auto; }
+  .nyx-live-banner { @apply absolute inset-x-3 top-3 z-10 border border-warn/50 bg-panel2/95 px-3 py-2 text-[12px] text-fg shadow-xl; }
+  .nyx-live-banner[data-kind="info"] { @apply border-arch/50; }
+  .nyx-live-pipbtn { @apply absolute z-10 rounded-sm bg-void/80 px-1.5 py-0.5 text-[11px] text-fg shadow hover:bg-arch hover:text-void; }
+  .nyx-live-region { @apply absolute border-2 border-dashed border-arch bg-arch/10; }
+  .nyx-live-hint { @apply absolute top-3 left-1/2 -translate-x-1/2 bg-panel2/95 px-3 py-1 text-[12px] text-fg shadow; }
+  .nyx-web-picker { @apply absolute top-3 right-3 z-20 w-[22rem] max-w-[calc(100%-1.5rem)] space-y-2 border border-line2 bg-panel2/95 p-3 text-[12px] shadow-xl; }
+  .nyx-web-key { @apply absolute top-1/2 right-8 -translate-y-1/2 px-1 leading-none opacity-80 hover:opacity-100; }
+  .nyx-web-key.is-locked { @apply opacity-50; }
+  #web-shield { @apply relative; }
+  #web-shield.is-off { @apply opacity-50; }
+  #web-mode.is-on, #web-pick[aria-pressed="true"] { @apply text-arch2; box-shadow: inset 0 -2px 0 var(--color-arch); }
+  .nyx-web-tr { @apply text-[12px] font-bold tracking-tight; }
+
+  /* translation */
+  .nyx-web-trbar { @apply flex flex-wrap items-center gap-2 border-b border-arch/40 bg-arch/10 px-3 py-1.5 text-[12px] text-fg; }
+  .nyx-web-article.is-side { @apply space-y-2; }
+  .nyx-web-side-row { @apply grid grid-cols-2 gap-4 border-b border-line pb-2; }
+  .nyx-web-side-orig { @apply text-dim; }
+
+  /* read aloud */
+  .nyx-web-speech { @apply absolute inset-x-3 bottom-3 z-20 flex items-center gap-1.5 border border-line2 bg-panel2/95 px-2 py-1 text-[12px] text-dim shadow-xl; }
+  #web-speech-status { @apply text-fg; }
+}
+::highlight(nyx-reading) { background-color: color-mix(in oklab, var(--color-arch) 35%, transparent); color: inherit; }
+
+/* ------------------------------------------------------- picture in picture (lives in the shell, every page) */
+@layer components {
+  .nyx-pip { @apply fixed z-[60] flex flex-col border border-line2 bg-panel2 text-[12px] text-fg shadow-2xl; width: 400px; }
+  .nyx-pip.size-s { width: 280px; }
+  .nyx-pip.size-l { width: 560px; }
+  .nyx-pip.is-br { right: 16px; bottom: 44px; }
+  .nyx-pip.is-bl { left: 16px; bottom: 44px; }
+  .nyx-pip.is-tr { right: 16px; top: 52px; }
+  .nyx-pip.is-tl { left: 16px; top: 52px; }
+  .nyx-pip.is-popped { @apply static h-full w-full border-0; }
+  .nyx-pip.is-dragging { @apply opacity-90; }
+  .nyx-pip-head { @apply flex cursor-move items-center gap-2 border-b border-line px-2 py-1 select-none; }
+  .nyx-pip-title { @apply flex min-w-0 flex-1 items-baseline gap-2; }
+  .nyx-pip-site { @apply flex-none truncate text-[10.5px] text-mute; }
+  .nyx-pip-media { @apply block aspect-video w-full bg-black object-contain; }
+  .nyx-pip-bar { @apply flex items-center gap-1 px-1.5 py-1; }
+  .nyx-pip-btn { @apply grid h-7 min-w-7 place-items-center rounded-sm px-1 text-[13px] text-dim hover:bg-panel3 hover:text-fg; }
+  .nyx-pip-seek { @apply min-w-0 flex-1; accent-color: var(--color-arch); }
+  .nyx-pip-note { @apply px-2 pb-1 text-[10px] text-mute; }
+  @media (max-width: 640px) { /* a pill that never covers the app's buttons */
+    .nyx-pip, .nyx-pip.size-s, .nyx-pip.size-l { width: 220px; }
+    .nyx-pip .nyx-pip-note, .nyx-pip #nyx-pip-seek { display: none; }
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .nyx-pip { transition: right 0.15s ease, left 0.15s ease, top 0.15s ease, bottom 0.15s ease, width 0.15s ease; }
+}

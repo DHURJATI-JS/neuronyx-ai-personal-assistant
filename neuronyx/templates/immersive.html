@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block main_class %}!p-0 relative overflow-hidden{% endblock %}
+{% block content %}
+<div class="relative h-full min-h-[560px] bg-void" id="xr-root">
+  <div class="absolute inset-0" id="xr-host" aria-label="Immersive 3D scene" role="img"></div>
+  <div class="nyx-xr-overlay">
+    <div class="flex flex-wrap items-center gap-2">
+      <span class="nyx-badge" id="xr-conn"><span class="nyx-dot" id="xr-conn-dot"></span><span id="xr-conn-text">voice offline</span></span>
+      <span class="nyx-badge" id="xr-support">checking WebXR&hellip;</span>
+      <label class="ml-auto flex items-center gap-1.5 text-[11px] text-dim" title="What the microphone does while NYX is speaking (D cycles)">mic while NYX speaks
+        <select class="nyx-select !w-auto !py-0.5 text-[12px]" id="xr-duplex" aria-label="Microphone while NYX speaks">
+          <option value="smart">talk over NYX</option>
+          <option value="ignore">ignore every voice</option>
+          <option value="headphones">headphones</option>
+        </select>
+      </label>
+      <label class="flex items-center gap-1.5 text-[11px] text-dim">persona
+        <select class="nyx-select !w-auto !py-0.5 text-[12px]" id="xr-character" aria-label="Character"></select>
+      </label>
+    </div>
+    <div class="flex flex-col items-center gap-2 pb-2">
+      <p class="nyx-disclaimer-chip">&#9888; VR: stay in a clear, safe play area &middot; speech & AI accuracy are uncertain &mdash; review every proposal.</p>
+      <div class="nyx-warning-red hidden max-w-2xl text-center" id="xr-https" role="alert">
+        <strong>WebXR and the microphone need HTTPS.</strong> This page is not a secure context, so VR mode and voice are disabled.
+        Use <code>localhost</code>, run with a certificate (<code>uv run python scripts/gen_cert.py</code> then set <code>NYX_SSL_CERTFILE</code>/<code>NYX_SSL_KEYFILE</code>),
+        forward the port to the headset with <code>adb reverse tcp:8770 tcp:8770</code>, or open it through your HTTPS tunnel.
+      </div>
+      <div class="flex flex-wrap items-center justify-center gap-2">
+        <button class="nyx-btn nyx-btn-primary" type="button" id="xr-voice">{{ icon("microphone", 14, "06080c") }} start voice</button>
+        <button class="nyx-btn" type="button" id="xr-enter-vr" hidden>{{ icon("virtual-reality", 14) }} enter VR</button>
+        <button class="nyx-btn" type="button" id="xr-enter-ar" hidden>{{ icon("oculus", 14) }} enter MR passthrough</button>
+        <button class="nyx-btn nyx-btn-ghost" type="button" id="xr-talk" disabled>{{ icon("voice-presentation", 14) }} hold to talk</button>
+      </div>
+      <p class="text-[11px] text-mute" id="xr-hint">Desktop: drag to orbit &middot; scroll to zoom &middot; hold <span class="nyx-kbd">Space</span> to talk &middot; <span class="nyx-kbd">Esc</span> stops NYX &middot; <span class="nyx-kbd">D</span> mic mode. Quest 3: pull the trigger (or pinch) to talk, aim at Accept / Decline to decide.</p>
+    </div>
+  </div>
+</div>
+{{ ui.page_data({"action_wait_s": action_wait_s}) }}
+{% endblock %}

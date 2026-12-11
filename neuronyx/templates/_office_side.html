@@ -1,0 +1,28 @@
+{# Right-hand panel shared by the Word / Excel / PowerPoint apps: AI edit, versions, create-with-AI. #}
+<aside class="min-h-0 space-y-3 overflow-y-auto border-l border-line bg-panel/60 p-3" id="office-side" aria-label="AI and versions">
+  <div class="nyx-card">
+    <div class="nyx-section-title">AI edit</div>
+    <form id="ai-form" class="space-y-2">
+      <textarea id="ai-instruction" class="nyx-textarea !min-h-[84px]" maxlength="4000" placeholder="{{ ai_placeholder }}" aria-label="Edit instruction"></textarea>
+      <div id="ai-suggestions" class="flex flex-wrap gap-1"></div>
+      <button class="nyx-btn nyx-btn-primary w-full" type="submit" disabled id="ai-go">{{ icon("sparkling", 13, "06080c") }} apply with AI</button>
+    </form>
+    <div id="ai-status" class="mt-2 space-y-1 text-[11.5px]" aria-live="polite"></div>
+    <p class="mt-2 text-[10.5px] text-mute">The AI's edits are validated as one batch (all-or-nothing) and saved as a new version &mdash; restore any time. AI output can be wrong.</p>
+  </div>
+  <div class="nyx-card">
+    <div class="nyx-section-title">versions <span class="font-normal normal-case tracking-normal text-mute">(PostgreSQL)</span></div>
+    <ol id="versions" class="space-y-1.5 text-[12px]"><li class="text-mute">open a file</li></ol>
+  </div>
+  <div class="nyx-card">
+    <div class="nyx-section-title">create with AI</div>
+    <form id="gen-form" class="space-y-2">
+      <textarea name="request" id="gen-request" class="nyx-textarea !min-h-[70px]" maxlength="6000" placeholder="{{ gen_placeholder }}" aria-label="What should the AI create?"></textarea>
+      {% if kind == "pptx" %}
+      <label class="flex items-center gap-2 text-[11.5px] text-dim">slides <input type="number" min="2" max="20" value="6" name="slides" class="nyx-input !w-16 !py-0.5"></label>
+      {% endif %}
+      <button class="nyx-btn w-full" type="submit">{{ icon("sparkling", 13) }} generate {{ kind_label }}</button>
+    </form>
+    <div id="gen-status" class="mt-2 space-y-1 text-[11.5px]" aria-live="polite"></div>
+  </div>
+</aside>

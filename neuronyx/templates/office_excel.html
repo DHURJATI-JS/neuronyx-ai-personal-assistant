@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block main_class %}!p-0{% endblock %}
+{% block content %}
+<div class="grid h-full min-h-0 grid-cols-1 lg:grid-cols-[230px_minmax(0,1fr)] xl:grid-cols-[230px_minmax(0,1fr)_320px]">
+  <aside class="hidden min-h-0 flex-col border-r border-line bg-void/60 lg:flex" aria-label="Spreadsheets">
+    <div class="flex items-center gap-2 border-b border-line p-2">
+      {{ icon("microsoft-excel-2019", 20, style="color", alt="Excel") }}<span class="font-bold">Excel</span>
+      <button class="nyx-btn nyx-btn-sm ml-auto" id="file-new" type="button">+ new</button>
+    </div>
+    <ul id="file-list" class="min-h-0 flex-1 space-y-0.5 overflow-y-auto p-1 text-[12.5px]"></ul>
+  </aside>
+
+  <section class="flex min-h-0 flex-col">
+    <header class="flex flex-wrap items-center gap-2 border-b border-line bg-panel2/80 px-3 py-1.5">
+      <span class="text-arch2">~/office/excel/</span><strong id="file-name" class="truncate">no spreadsheet open</strong>
+      <span class="nyx-badge" id="file-version" hidden></span>
+      <span class="ml-auto flex flex-wrap gap-1.5">
+        <button class="nyx-btn nyx-btn-sm nyx-btn-primary" id="grid-save" type="button" hidden>{{ icon("save", 13, "06080c") }} save <span id="grid-dirty">0</span> change(s)</button>
+        <button class="nyx-btn nyx-btn-sm nyx-btn-ghost" id="grid-discard" type="button" hidden>discard</button>
+        <button class="nyx-btn nyx-btn-sm" id="sheet-analyze" type="button" disabled>{{ icon("combo-chart", 13) }} analyse with pandas</button>
+        <button class="nyx-btn nyx-btn-sm" id="grid-fullscreen" type="button" aria-pressed="false" disabled>{{ icon("full-screen", 13) }} fullscreen</button>
+        <a class="nyx-btn nyx-btn-sm" id="file-download" href="#" download data-no-pjax hidden>{{ icon("download", 13) }} download</a>
+      </span>
+    </header>
+    <div class="min-h-0 flex-1 overflow-y-auto" id="sheet-stage">
+      <div id="sheet-empty" class="p-4">{{ ui.empty("Pick a spreadsheet, start a blank one, upload a .csv/.xlsx in Files, or let the AI build one.", "table") }}</div>
+      <nav class="flex gap-1 overflow-x-auto border-b border-line bg-panel/70 px-2 pt-1" id="sheet-tabs" aria-label="Sheets"></nav>
+      <div class="nyx-toolbar border-b border-line bg-panel/50 px-2 py-1" id="grid-tools" role="toolbar" aria-label="Rows and columns" hidden>
+        <span class="min-w-[3.5em] font-bold text-arch2 tabular-nums" id="grid-sel" title="selected cell">—</span>
+        <button class="nyx-btn nyx-btn-sm" type="button" data-grid="row-above" disabled>{{ icon("add-row", 13) }} row above</button>
+        <button class="nyx-btn nyx-btn-sm" type="button" data-grid="row-below" disabled>{{ icon("add-row", 13) }} row below</button>
+        <button class="nyx-btn nyx-btn-sm" type="button" data-grid="col-left" disabled>{{ icon("add-column", 13) }} col left</button>
+        <button class="nyx-btn nyx-btn-sm" type="button" data-grid="col-right" disabled>{{ icon("add-column", 13) }} col right</button>
+        <button class="nyx-btn nyx-btn-sm nyx-btn-ghost" type="button" data-grid="row-delete" disabled>{{ icon("delete-row", 13) }} row</button>
+        <button class="nyx-btn nyx-btn-sm nyx-btn-ghost" type="button" data-grid="col-delete" disabled>{{ icon("delete-column", 13) }} col</button>
+        <span class="ml-auto hidden text-[10.5px] text-mute md:inline">formulas follow inserted / deleted rows and columns · pending cell edits are saved with the change</span>
+      </div>
+      <p class="px-3 py-1 text-[11px] text-mute" id="sheet-note"></p>
+      <div class="max-h-[58vh] overflow-auto" id="grid-wrap"></div>
+      <section id="analysis" class="space-y-3 border-t border-line p-3" hidden aria-live="polite">
+        <div class="flex items-center gap-2">
+          <div class="nyx-section-title !mb-0">insights</div><span class="text-[11px] text-mute" id="analysis-meta"></span>
+        </div>
+        <div class="nyx-card nyx-md text-[13px]" id="analysis-narrative"></div>
+        <div class="grid gap-3 2xl:grid-cols-2" id="analysis-charts"></div>
+        <details class="nyx-card"><summary class="cursor-pointer text-[12px] text-dim">column profile</summary><div class="mt-2 overflow-x-auto" id="analysis-columns"></div></details>
+      </section>
+    </div>
+  </section>
+
+  {% with kind="xlsx", kind_label=".xlsx", ai_placeholder="add a Profit column (Revenue - Cost) and sort by it, highest first", gen_placeholder="monthly household budget with categories, planned vs actual" %}
+  {% include "_office_side.html" %}
+  {% endwith %}
+</div>
+{{ ui.page_data({"file_id": file_id, "kind": kind}) }}
+{% endblock %}

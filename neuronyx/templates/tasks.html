@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block content %}
+<div class="grid grid-cols-1 gap-3 xl:grid-cols-3">
+  {% call ui.window("todo", "~/tasks/todo", "todo-list", "xl:col-span-1") %}
+  <form id="todo-form" class="mb-3 flex gap-2">
+    <input class="nyx-input" name="title" placeholder="new task&hellip;" maxlength="300" required aria-label="New task">
+    <select class="nyx-select !w-24" name="priority" aria-label="Priority"><option value="1">high</option><option value="2" selected>normal</option><option value="3">low</option></select>
+    <button class="nyx-btn nyx-btn-primary" type="submit" aria-label="Add task">{{ icon("plus-math", 14, "06080c") }}</button>
+  </form>
+  <div class="mb-2 flex gap-1 text-[11.5px]" role="tablist">
+    <button class="nyx-btn nyx-btn-sm" data-show="open">open</button>
+    <button class="nyx-btn nyx-btn-sm nyx-btn-ghost" data-show="done">done</button>
+    <button class="nyx-btn nyx-btn-sm nyx-btn-ghost" data-show="all">all</button>
+    <button class="nyx-btn nyx-btn-sm nyx-btn-ghost ml-auto" id="todo-clear">clear done</button>
+  </div>
+  <ul id="todo-list" class="space-y-1"></ul>
+  {% endcall %}
+
+  {% call ui.window("reminders", "~/tasks/at", "alarm") %}
+  <form id="reminder-form" class="mb-3 space-y-2">
+    <input class="nyx-input" name="text" placeholder="remind me to&hellip;" maxlength="300" required aria-label="Reminder text">
+    <div class="flex gap-2">
+      <input class="nyx-input" name="when" placeholder="in 20 minutes / tomorrow at 9am" maxlength="120" aria-label="When">
+      <button class="nyx-btn nyx-btn-primary" type="submit">{{ icon("alarm", 14, "06080c") }} set</button>
+    </div>
+  </form>
+  <ul id="reminder-list" class="space-y-1"></ul>
+  {% endcall %}
+
+  {% call ui.window("notes", "~/tasks/notes", "sticky-notes", id="notes") %}
+  <div class="mb-2 flex gap-2"><button class="nyx-btn nyx-btn-primary" id="note-new">{{ icon("plus-math", 14, "06080c") }} new note</button></div>
+  <div id="note-editor" class="mb-3 hidden space-y-2">
+    <input class="nyx-input" id="note-title" placeholder="title" maxlength="200" aria-label="Note title">
+    <textarea class="nyx-textarea" id="note-body" placeholder="markdown supported&hellip;" aria-label="Note body"></textarea>
+    <div class="flex gap-2"><button class="nyx-btn nyx-btn-primary" id="note-save">save</button><button class="nyx-btn nyx-btn-ghost" id="note-cancel">cancel</button></div>
+  </div>
+  <ul id="note-list" class="space-y-2"></ul>
+  {% endcall %}
+</div>
+{% endblock %}

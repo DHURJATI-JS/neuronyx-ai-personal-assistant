@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block main_class %}!p-0{% endblock %}
+{% block content %}
+<section class="nyx-window nyx-term-window" id="term-window" aria-label="nyxsh terminal">
+  <div class="nyx-titlebar">
+    {{ icon("console", 14, "3fb2ef") }}
+    <span class="nyx-path" id="term-title">{{ username }}@neuronyx: ~</span><span class="text-mute">&mdash;</span><span>nyxsh 1.0 &middot; tty1</span>
+    <span class="ml-auto flex items-center gap-1">
+      <button class="nyx-btn nyx-btn-ghost nyx-btn-sm" type="button" id="term-voice" aria-pressed="false" title="Command-line talking: speak every AI answer">
+        <span id="term-voice-icon">{{ icon("mute", 14) }}</span><span id="term-voice-label">voice off</span>
+      </button>
+      <button class="nyx-btn nyx-btn-ghost nyx-btn-sm" type="button" id="term-mic" aria-pressed="false" title="Dictate a command or question">
+        {{ icon("microphone", 14) }}<span id="term-mic-label">dictate</span>
+      </button>
+      <button class="nyx-btn nyx-btn-ghost nyx-btn-sm" type="button" id="term-new" title="Start a fresh terminal conversation">{{ icon("plus-math", 14) }}<span class="hidden sm:inline">new</span></button>
+      <button class="nyx-btn nyx-btn-ghost nyx-btn-sm" type="button" id="term-clear" title="Clear (Ctrl+L)">{{ icon("delete-forever", 14) }}<span class="hidden sm:inline">clear</span></button>
+    </span>
+  </div>
+  <div class="nyx-term nyx-term-screen" id="term-screen">
+    <div id="term-output" role="log" aria-live="polite" aria-label="Terminal output"></div>
+    <div class="nyx-term-line" id="term-line">
+      <span id="term-prompt" class="nyx-term-prompt"></span><input id="term-input" class="nyx-term-input" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Terminal input" maxlength="8000"><span class="nyx-term-cursor" id="term-cursor" aria-hidden="true"></span>
+    </div>
+  </div>
+  <div class="nyx-term-status" id="term-status">
+    <span>Tab complete &middot; &uarr;&darr; history &middot; Ctrl+C stop &middot; Ctrl+L clear &middot; <code>help</code> for commands &middot; plain text talks to NYX</span>
+    <span class="nyx-disclaimer-chip ml-auto">AI &amp; speech accuracy is uncertain</span>
+  </div>
+</section>
+{{ ui.page_data({"user": username, "commands": commands}) }}
+{% endblock %}

@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block main_class %}!p-0{% endblock %}
+{% block content %}
+<div class="grid h-full min-h-0 grid-cols-1 lg:grid-cols-[190px_330px_minmax(0,1fr)]">
+  <aside class="flex min-h-0 flex-col gap-1 border-r border-line bg-void/60 p-2" aria-label="Mail folders">
+    <button class="nyx-btn nyx-btn-primary mb-2" id="mail-compose" type="button">{{ icon("new-post", 14, "06080c") }} compose</button>
+    {% for folder, label, icon_name in [("inbox", "inbox", "inbox"), ("draft", "drafts", "edit"), ("sent", "sent", "sent"), ("trash", "trash", "trash")] %}
+    <button class="nyx-nav w-full text-left" type="button" data-folder="{{ folder }}">
+      {{ icon(icon_name, 15, "8b98a8") }}<span>{{ label }}</span><span class="ml-auto text-[10.5px] text-mute" data-count="{{ folder }}">0</span>
+    </button>
+    {% endfor %}
+    <button class="nyx-btn nyx-btn-sm mt-2" id="mail-sync" type="button">{{ icon("synchronize", 13) }} sync inbox</button>
+    <div class="mt-auto space-y-1 border-t border-line pt-2 text-[10.5px] leading-snug text-mute" id="mail-status">probing mail servers&hellip;</div>
+  </aside>
+
+  <section class="flex min-h-0 flex-col border-r border-line" aria-label="Messages">
+    <div class="flex gap-2 border-b border-line p-2">
+      <input class="nyx-input" id="mail-search" placeholder="search this folder&hellip; ( / )" maxlength="200" aria-label="Search mail" data-page-search>
+    </div>
+    <ul class="min-h-0 flex-1 overflow-y-auto" id="mail-list"></ul>
+  </section>
+
+  <section class="flex min-h-0 flex-col" aria-label="Message">
+    <div class="min-h-0 flex-1 overflow-y-auto p-3" id="mail-reader" hidden>
+      <div class="mb-3 flex flex-wrap items-start gap-2">
+        <h2 class="min-w-0 flex-1 text-[16px] font-bold text-arch2" id="reader-subject"></h2>
+        <div class="flex flex-wrap gap-1" id="reader-actions"></div>
+      </div>
+      <dl class="mb-3 grid grid-cols-[60px_1fr] gap-x-2 text-[12px]">
+        <dt class="text-mute">from</dt><dd id="reader-from" class="truncate"></dd>
+        <dt class="text-mute">to</dt><dd id="reader-to" class="truncate text-dim"></dd>
+        <dt class="text-mute">date</dt><dd id="reader-date" class="text-dim"></dd>
+      </dl>
+      <div class="whitespace-pre-wrap border-t border-line pt-3 text-[13px] leading-relaxed" id="reader-body"></div>
+      <div class="mt-4 hidden space-y-2" id="reader-smart">
+        <div class="nyx-section-title">smart replies</div>
+        <div class="flex flex-col gap-1.5" id="reader-smart-list"></div>
+      </div>
+    </div>
+
+    <form class="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3" id="mail-composer" hidden autocomplete="off">
+      {{ ui.liability("mail") }}
+      <label class="flex items-center gap-2"><span class="w-14 text-right text-[11px] text-dim">to</span>
+        <input class="nyx-input" name="to" placeholder="name@example.com, other@example.com" aria-label="To"></label>
+      <label class="flex items-center gap-2"><span class="w-14 text-right text-[11px] text-dim">cc</span>
+        <input class="nyx-input" name="cc" placeholder="optional" aria-label="Cc"></label>
+      <label class="flex items-center gap-2"><span class="w-14 text-right text-[11px] text-dim">subject</span>
+        <input class="nyx-input" name="subject" maxlength="500" aria-label="Subject"></label>
+
+      <div class="nyx-card space-y-2">
+        <div class="flex items-center gap-2">
+          {{ icon("sparkling", 15, "3fb2ef") }}
+          <input class="nyx-input" id="mail-ai-prompt" maxlength="4000" aria-label="Tell the AI what to write" placeholder="tell the AI what to write&hellip;">
+          <button class="nyx-btn nyx-btn-primary shrink-0" type="button" id="mail-ai-draft">{{ icon("sparkling", 13, "06080c") }} draft</button>
+        </div>
+        <div class="flex flex-wrap gap-1.5" id="mail-suggestions" aria-label="Suggestions from memory"></div>
+        <div class="flex flex-wrap items-center gap-1 text-[11px]">
+          <span class="text-mute">rewrite:</span>
+          {% for tone in ["formal", "friendly", "shorter", "longer", "grammar", "polite", "confident"] %}
+          <button class="nyx-btn nyx-btn-sm nyx-btn-ghost" type="button" data-tone="{{ tone }}">{{ tone }}</button>
+          {% endfor %}
+          <span class="ml-auto hidden items-center gap-1.5 text-arch2" id="mail-ai-busy"><span class="nyx-spinner"></span> writing&hellip;</span>
+        </div>
+      </div>
+
+      <textarea class="nyx-textarea min-h-[260px] flex-1" name="body" aria-label="Message body" placeholder="write your message&hellip;"></textarea>
+      <div class="flex flex-wrap items-center gap-2">
+        <button class="nyx-btn nyx-btn-primary" type="submit" id="mail-send">{{ icon("paper-plane", 14, "06080c") }} send</button>
+        <button class="nyx-btn" type="button" id="mail-save">{{ icon("save", 14) }} save draft</button>
+        <button class="nyx-btn nyx-btn-ghost" type="button" id="mail-discard">{{ icon("trash", 14) }} discard</button>
+        <span class="ml-auto text-[11px] text-mute" id="mail-saved">not saved yet</span>
+      </div>
+      <p class="text-[10.5px] text-mute">Drafts autosave (server + this browser) &middot; AI drafts keep generating if you close the tab &middot; sending always asks for confirmation.</p>
+    </form>
+
+    <div class="nyx-empty flex-1" id="mail-empty">{{ icon("email-open", 40, "566373") }}<p>select a message or compose a new one</p></div>
+  </section>
+</div>
+{{ ui.page_data(data) }}
+{% endblock %}

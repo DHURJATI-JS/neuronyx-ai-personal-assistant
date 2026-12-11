@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% import "_macros.html" as ui %}
+{% block content %}
+{% call ui.window("htop — background tasks (run in parallel, survive closed tabs)", "/proc/nyx", "activity-history") %}
+<div class="mb-3 flex flex-wrap items-center gap-2 text-[12px]">
+  <span class="text-dim">workers:</span><span id="jobs-workers" class="text-arch2">-</span>
+  <span class="text-dim">active:</span><span id="jobs-active" class="text-ok">-</span>
+  <select class="nyx-select !w-auto !py-0.5" id="jobs-filter" aria-label="Filter">
+    <option value="">all</option><option value="active">active</option><option value="succeeded">succeeded</option><option value="failed">failed</option><option value="cancelled">cancelled</option>
+  </select>
+  <label class="ml-auto flex items-center gap-1 text-dim"><input type="checkbox" class="nyx-check" id="jobs-auto" checked> auto-refresh</label>
+</div>
+<div class="overflow-x-auto">
+<table class="nyx-table">
+  <thead><tr><th>pid</th><th>task</th><th>kind</th><th>state</th><th class="w-40">progress</th><th>try</th><th>started</th><th>time</th><th></th></tr></thead>
+  <tbody id="jobs-body"><tr><td colspan="9" class="text-mute">loading&hellip;</td></tr></tbody>
+</table>
+</div>
+{% endcall %}
+{% endblock %}
