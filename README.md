@@ -536,4 +536,4 @@ Built by **Dhurjati** · GitHub **[@DHURJATI-JS](https://github.com/DHURJATI-JS)
 
 ## License
 
-[MIT](LICENSE). The software is provided as is, with no warranty and no liability (see the caution box above and `/legal`).
+[MIT](LICENSE). The software is provided as is, with no warranty and no liability (see the caution box above, [DISCLAIMER.md](DISCLAIMER.md) and `/legal`).
