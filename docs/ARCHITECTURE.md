@@ -186,6 +186,23 @@ text as untrusted data), `browser_reading.py` (reading list with offline copies)
 input), `browser-tools.js` (shield, dark mode, picker, translate, settings), `browser-speech.js` (read aloud), and
 `pip.js`, mounted in the shell (`#nyx-pip-root`) so picture-in-picture survives page changes.
 
+**Cloned voices** — `services/tts.py` speaks a character's cloned voice through a Chatterbox-style engine at
+`NYX_CLONE_TTS_URL`, else Kokoro. Whether the engine keeps a voice library is probed (`GET /voices`, cached 10 min):
+the published `travisvn/chatterbox-tts-api` images (v1.0.x) have none and answer an unknown voice with their own
+default voice, so without a library the reference WAV goes with every request (`/v1/audio/speech/upload`).
+With `NYX_VOICECLONE_PYTHON` set, NEURONYX runs its **own** server: `services/voiceclone.py` starts
+`scripts/voiceclone_server.py` with that venv's Python (torch for the local GPU + chatterbox-tts; set up by
+`scripts/setup_voiceclone.py`) on the first clone request or when live talk opens with a cloned voice, and stops it
+after `NYX_VOICECLONE_IDLE_S` (the same life cycle as FLUX's sd-server). The child listens on 127.0.0.1 only, every
+route but `/health` needs a per-start random key, its environment is stripped of `NYX_*` and anything secret-looking,
+and it exits when NEURONYX's PID disappears (`--parent-pid`); a leftover one is only killed after psutil shows
+`voiceclone_server.py` in its command line. While it is stopped, voices are written to / removed from its library
+folder directly, so character edits never wake the GPU. The server refuses unknown voices (404), validates names
+(a-z 0-9 - _, no Windows device names) and WAVs (2-60 s, measured from the data, not the header), serializes model
+calls, chunks long text at sentence ends, and keeps Chatterbox's Perth watermark. On AMD (ROCm) it turns MIOpen off:
+its LSTM fails on Windows and its convolution kernels compile for minutes. `tests/test_voiceclone.py` runs it with
+`--fake` (tones whose pitch identifies the voice).
+
 **Password vault (zero-knowledge)** — all crypto runs in the browser (`static/src/js/vault.js`, WebCrypto):
 PBKDF2-SHA256 (600,000 iterations, random 16-byte salt) → a non-extractable AES-256-GCM key; every entry is one
 JSON record (origin, title, username, password, notes) sealed with a fresh 12-byte IV. The server

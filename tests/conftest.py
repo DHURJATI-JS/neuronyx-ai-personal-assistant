@@ -82,6 +82,8 @@ os.environ.update({
     "NYX_IMAGE_BASE_URL": f"{MOCK}/image",
     "NYX_IMAGE_API_KEY": "mock-image",
     "NYX_SD_SERVER_EXE": "",
+    "NYX_VOICECLONE_PYTHON": "",  # never the real GPU voice server (tests turn on a fake one where they need it)
+    "NYX_VOICECLONE_HOME": "",
     "NYX_BROWSER_TEST_ALLOW": f"127.0.0.1:{MOCK_PORT}",  # the mock websites; every other private address stays blocked
     "NYX_BROWSER_SEARCH_URL": f"{MOCK}/web/ddg/html/",
     "NYX_BROWSER_EASYLIST_URL": f"{MOCK}/web/filters/easylist.txt",  # the ad-blocker lists come from the mock universe
@@ -208,6 +210,9 @@ async def mock():
 @pytest.fixture(autouse=True)
 async def _reset_mock_modes(mock):
     await mock.reset()
+    from neuronyx.services import tts
+
+    tts._LIBRARY.clear()  # whether the (mock) clone engine has a voice library is re-checked after a mode change
     yield
 
 

@@ -402,15 +402,28 @@ async def clone_health():
     return {"status": "healthy"}
 
 
+def clone_legacy() -> bool:
+    """mode "legacy" = the published chatterbox-tts-api images (v1.0.x): no voice library at all, and an unknown voice
+    name is answered with the engine's own default voice (HTTP 200) instead of an error."""
+    return U.mode("clone")["mode"] == "legacy"
+
+
+NOT_FOUND = {"detail": "Not Found"}
+
+
 @app.get("/clone/voices")
 @app.get("/clone/v1/voices")
 async def clone_voices():
+    if clone_legacy():
+        return JSONResponse(NOT_FOUND, status_code=404)
     return {"voices": [{"name": name} for name in U.voices], "count": len(U.voices)}
 
 
 @app.post("/clone/voices", status_code=201)
 @app.post("/clone/v1/voices")
 async def clone_register(request: Request):
+    if clone_legacy():
+        return JSONResponse(NOT_FOUND, status_code=404)
     form = await request.form()
     name = str(form.get("voice_name") or form.get("name") or "")
     upload = form.get("voice_file")
@@ -424,6 +437,8 @@ async def clone_register(request: Request):
 @app.delete("/clone/voices/{name}")
 @app.delete("/clone/v1/voices/{name}")
 async def clone_delete(name: str):
+    if clone_legacy():
+        return JSONResponse(NOT_FOUND, status_code=404)
     U.voices.pop(name, None)
     return {"message": "deleted"}
 
@@ -434,6 +449,9 @@ async def clone_speech(request: Request):
         return PlainTextResponse("down", status_code=503)
     body = await request.json()
     voice = body.get("voice")
+    if clone_legacy():  # the real v1.0.x engine: any voice name gets its built-in default voice
+        U.tts_calls.append({"engine": "clone-default-voice", "voice": voice, "input": body.get("input")})
+        return Response(tone_wav(0.3, 300), media_type="audio/wav")
     if voice and voice not in U.voices:
         return JSONResponse({"error": f"unknown voice {voice}"}, status_code=404)
     U.tts_calls.append({"engine": "clone", "voice": voice, "input": body.get("input")})
@@ -443,7 +461,10 @@ async def clone_speech(request: Request):
 @app.post("/clone/v1/audio/speech/upload")
 async def clone_speech_upload(request: Request):
     form = await request.form()
-    U.tts_calls.append({"engine": "clone-upload", "voice": "upload", "input": form.get("input")})
+    upload = form.get("voice_file")
+    sample = await upload.read() if upload is not None and hasattr(upload, "read") else b""
+    U.tts_calls.append({"engine": "clone-upload", "voice": "upload", "input": form.get("input"),
+                        "sample_bytes": len(sample), "sample_is_wav": sample.startswith(b"RIFF")})
     return Response(tone_wav(0.3, 700), media_type="audio/wav")
 
 

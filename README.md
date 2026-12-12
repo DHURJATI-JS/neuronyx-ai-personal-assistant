@@ -237,7 +237,7 @@ Sign in with the username and password printed by `init_env.py` (they live in `.
 | `--profile tts` | Kokoro-FastAPI, with the soft female `af_heart` default voice and 72 voices total |
 | `--profile av` | ClamAV daemon (uploads are always heuristically scanned too) |
 | `--profile stt` | faster-whisper speech-to-text (`docker/stt`). Without it, live talk uses the browser’s speech recognition |
-| `--profile voiceclone` | Chatterbox TTS API for zero-shot voice cloning from 6–10 s samples (GPU recommended) |
+| `--profile voiceclone` | Chatterbox TTS API for zero-shot voice cloning from 6–10 s samples. The default image is the NVIDIA/CUDA build (~8 GB); without an NVIDIA GPU set `NYX_CLONE_TTS_IMAGE=travisvn/chatterbox-tts-api:cpu` (~1.3 GB, slower) |
 | `--profile app` | runs NEURONYX itself in Docker (non-root, assets compiled at build time) |
 
 **Meta Quest 3:** WebXR needs HTTPS. Run `uv run python scripts/gen_cert.py`, set `NYX_SSL_CERTFILE=certs/neuronyx.pem` and `NYX_SSL_KEYFILE=certs/neuronyx-key.pem`, restart, then open `https://<your-pc-ip>:8770/immersive` in the Quest browser and accept the certificate once. Behind a Cloudflare tunnel, set `NYX_TRUST_PROXY_HEADERS=true` and `NYX_PUBLIC_URL`.
@@ -260,6 +260,8 @@ Everything is an environment variable (see [`.env.example`](.env.example)); the 
 | `NYX_CHAT_IMAGES_PER_MESSAGE` / `NYX_CHAT_IMAGE_MAX_MB` / `NYX_CHAT_IMAGE_MODEL_PX` | `6` / `20` / `1280` | pictures in chat |
 | `NYX_KOKORO_BASE_URL` / `NYX_KOKORO_DEFAULT_VOICE` | `:18880` / `af_heart` | default voice |
 | `NYX_CLONE_TTS_URL`, `NYX_STT_URL`, `NYX_STT_FLAVOR` | `:14123`, `:19000`, `raw` | voice cloning, speech-to-text (`raw` or `openai`) |
+| `NYX_VOICECLONE_PYTHON` / `NYX_VOICECLONE_HOME` | empty / `DATA/voiceclone` | **voice cloning on your own GPU**: the Python of the venv made by `scripts/setup_voiceclone.py`, and the folder for its voice library and model weights. Empty = an external clone engine (Docker) or none |
+| `NYX_VOICECLONE_MODEL` / `NYX_VOICECLONE_IDLE_S` | `turbo` / `900` | `turbo` = Chatterbox-Turbo (about twice as fast; needs a sample longer than 5 s), `standard` = the original Chatterbox (with the emotion dial); both speak English. Seconds without use before the voice server stops and frees the GPU |
 | `NYX_LIVE_ACTION_WAIT_S` | `5` | silence before a spoken task is prepared |
 | `NYX_SMTP_*`, `NYX_IMAP_*`, `NYX_MAIL_FROM`, `NYX_USER_DISPLAY_NAME` | empty | e-mail (optional) |
 | `NYX_WORKERS` | `4` | parallel background workers per process (`python -m neuronyx worker` adds more) |
@@ -335,6 +337,13 @@ Streaming (`"stream": true`) is supported. Responses carry `X-Neuronyx-Provider`
 * **Tasks:** say “draft an email to Priya saying I’m sick”, “play something calm”, “make a 5 slide deck about Mars”, “remind me to stretch in 20 minutes”… NYX acknowledges, waits **5 s** (new speech is merged and resets the timer; “cancel” drops it), then shows an app-like popup with the result to **Accept or Decline**.
 * Live sessions are stored as conversations, so they are searchable like any chat.
 * A **small disclaimer** states that speech recognition and AI accuracy are uncertain.
+* **Cloned voices on your own GPU (no Docker):** `uv run python scripts/setup_voiceclone.py --dir M:/NEURONYX/voiceclone --gpu amd-rdna4` (or `--gpu nvidia` / `cpu`, or `--torch-index <url>`) builds a separate venv with torch for your GPU and Chatterbox. Put the `NYX_VOICECLONE_*` lines it prints into `.env`. NEURONYX then runs the voice server itself:
+  * It starts with the first cloned-voice reply, and live talk warms it up as soon as a session with a cloned voice opens.
+  * It stops after 15 idle minutes, so the GPU memory goes back to your LLM.
+  * It listens only on 127.0.0.1 with a fresh key and gets none of NEURONYX's secrets.
+  * It exits by itself if NEURONYX does.
+  * A character never speaks in anyone else's voice: unknown voices are refused instead of replaced with a default.
+* **On AMD (ROCm):** the server switches AMD's MIOpen library off. Its LSTM crashes on Windows, and its kernels take minutes to compile.
 </details>
 
 <details>

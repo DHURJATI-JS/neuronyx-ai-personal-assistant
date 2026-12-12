@@ -144,6 +144,16 @@ class Settings(BaseSettings):
     clone_tts_flavor: Literal["chatterbox", "generic"] = "chatterbox"
     clone_tts_text_field: str = "text"
     clone_tts_audio_field: str = "speaker_wav"
+    # Voice cloning run by NEURONYX itself (scripts/voiceclone_server.py) on the local GPU: set the Python of a venv
+    # holding torch (ROCm / CUDA build) + chatterbox-tts. It listens on clone_tts_url's port, starts on demand, stops
+    # after voiceclone_idle_s so the GPU memory goes back to the other models. Empty = an external clone engine.
+    voiceclone_python: str = ""
+    voiceclone_home: str = ""  # voice library + model weights (~3 GB); empty = DATA/voiceclone
+    voiceclone_device: str = "auto"  # auto (GPU when torch sees one) | cuda | cpu
+    voiceclone_model: Literal["standard", "turbo"] = "turbo"  # turbo = Chatterbox-Turbo (~2x faster); standard = original (emotion dial)
+    voiceclone_idle_s: int = 900
+    voiceclone_start_s: int = 600  # the first start downloads the weights
+    voiceclone_fake: bool = False  # tests only: tones instead of a model
     stt_url: str = "http://127.0.0.1:19000"
     stt_flavor: Literal["raw", "openai"] = "raw"
     stt_model: str = "whisper-1"

@@ -17,6 +17,7 @@ from ..db import session_scope
 from ..models import ApiKey, Character, Conversation, MediaItem, Message, Todo, WorkspaceFile
 from ..redisx import get_json, get_redis, key, set_json
 from ..security.auth import api_user
+from ..services import tts as tts_service
 from ..state import state
 
 router = APIRouter()
@@ -60,7 +61,7 @@ async def collect_status() -> dict[str, Any]:
         app_state.router.status(),
         app_state.embedder.ping(),
         _http_ok(settings.kokoro_base_url.rstrip("/") + "/audio/voices"),
-        _http_ok(settings.clone_tts_url.rstrip("/") + "/health"),
+        tts_service.clone_health(),  # NEURONYX's own GPU voice server counts as up while it sleeps (starts on demand)
         _http_ok(settings.stt_url.rstrip("/") + "/health") if settings.stt_url else asyncio.sleep(0, result=False),
         clamav_ping(),
         db_ok(),

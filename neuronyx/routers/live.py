@@ -207,6 +207,10 @@ class LiveSession:
     # ---------------------------------------------------------- lifecycle
     async def run(self) -> None:
         self.character = await chat_service.load_character(self.character_id)
+        if self.character is not None and self.character.voice_engine == "clone" and self.character.voice_file:
+            warm = asyncio.create_task(tts_service.prewarm_clone())  # load the voice model before the first reply
+            self.background.add(warm)
+            warm.add_done_callback(self.background.discard)
         if self.conversation_id is not None:
             async with session_scope() as db:
                 if await db.get(Conversation, self.conversation_id) is None:

@@ -136,9 +136,10 @@ async def lifespan(app: FastAPI):
     app_state = build_state(settings)
     for module in SERVICE_MODULES:
         importlib.import_module(f".services.{module}", __package__)
-    from .services import bootstrap, imagegen
+    from .services import bootstrap, imagegen, voiceclone
 
     await asyncio.to_thread(imagegen.kill_stale)
+    await asyncio.to_thread(voiceclone.kill_stale)
     await bootstrap.seed()
     from .services import browser_blocker
 
@@ -155,6 +156,7 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         await imagegen.shutdown()
+        await voiceclone.shutdown()
         await close_state()
         await close_redis()
         await dispose_engine()

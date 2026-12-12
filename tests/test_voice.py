@@ -208,6 +208,23 @@ async def test_tts_cloned_voice_with_lazy_reregistration(client, mock):
     assert f"nyx-char-{c['id']}" in await clone_voices(mock)
 
 
+async def test_cloned_voice_on_the_published_engine_without_a_voice_library(client, mock):
+    """The published Chatterbox images (v1.0.x) have no /voices and answer an unknown voice name with their own
+    default voice. The character's clip must go with every request, and that default voice must never be used."""
+    await mock.set("clone", "legacy")
+    c = (await make_character(client, "Leon")).json()
+    ready = await wait_clone_ready(client, c["id"])  # nothing to register on this engine - ready anyway
+    assert ready["clone_ready"]
+    for text in ("Testing the published engine.", "And a second sentence."):
+        resp = await client.post("/api/tts", json={"text": text, "character_id": c["id"]})
+        assert resp.status_code == 200 and resp.headers["x-nyx-voice-engine"] == "clone", resp.text
+    calls = [t for t in (await mock.log())["tts"] if t["engine"].startswith("clone")]
+    assert calls and all(t["engine"] == "clone-upload" for t in calls), calls  # never the engine's default voice
+    assert {t["input"] for t in calls} >= {"Testing the published engine.", "And a second sentence."}
+    assert all(t["sample_is_wav"] and t["sample_bytes"] > 50_000 for t in calls)  # the 7 s reference clip each time
+    await client.delete(f"/api/characters/{c['id']}")  # no voice library to clean up: must not fail
+
+
 async def test_tts_fallback_chain(client, mock):
     c = (await make_character(client, "Fallback", kokoro_voice="af_bella")).json()
     await mock.set("clone", "down")
