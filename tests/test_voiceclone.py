@@ -243,7 +243,7 @@ async def test_the_app_runs_its_own_voice_server_on_demand(client, managed):
 
     settings.voiceclone_idle_s = 1  # clamped to 10 s
     await wait_until(lambda: _stopped(server), timeout=30)
-    assert not (home / "server.pid").exists()
+    await wait_until(lambda: _gone(home / "server.pid"), timeout=10)  # removed a moment after the process ends
     status = await client.get("/api/system/status", params={"fresh": "true"})
     assert status.json()["services"]["voice_clone"] is True  # asleep, not missing: it starts on demand
 

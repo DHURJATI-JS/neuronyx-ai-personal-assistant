@@ -34,7 +34,7 @@ services:
     environment:
       REDISCLI_AUTH: ${NYX_REDIS_PASSWORD:?run "uv run python scripts/init_env.py" first}
     command: ["redis-server", "--requirepass", "${NYX_REDIS_PASSWORD}", "--appendonly", "yes", "--maxmemory", "512mb", "--maxmemory-policy", "noeviction"]
-    ports: ["127.0.0.1:56379:6379"]
+    ports: ["127.0.0.1:16379:6379"]
     volumes: [redisdata:/data]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]

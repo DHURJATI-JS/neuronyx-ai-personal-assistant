@@ -142,3 +142,65 @@ async def test_password_manager_end_to_end(browser, client, app_url, db, mock, t
         assert not problems, problems
     finally:
         await context.close()
+
+
+async def test_another_tab_cannot_save_with_the_old_master_password(browser, client, app_url, db):
+    """Two tabs are unlocked, the master password changes in one. The other still holds the old key: what it saved now
+    could never be opened again, so it must refuse, lock, and work again after unlocking with the new password."""
+    from playwright.async_api import expect
+
+    await db.execute("DELETE FROM vault_entries")
+    await db.execute("DELETE FROM vault_meta")
+    context = await browser.new_context(viewport={"width": 1280, "height": 860}, color_scheme="dark")
+    await context.add_cookies([{"name": c.name, "value": c.value, "url": app_url} for c in client.cookies.jar])
+
+    async def open_vault():
+        page = await context.new_page()
+        await page.goto(f"{app_url}/tasks")
+        await page.wait_for_load_state("networkidle")
+        await page.keyboard.press("Alt+Shift+P")
+        await page.wait_for_selector(".nyx-vault")
+        return page
+
+    async def unlock(page, password):
+        await page.locator(".nyx-vault input").first.fill(password)
+        await page.get_by_role("button", name="unlock", exact=True).click()
+        await page.wait_for_selector(".nyx-vault input[type=search]", timeout=20000)
+
+    async def add(page, site):
+        await page.get_by_role("button", name="+ add").click()
+        editor = page.locator(".nyx-vault-editor")
+        await editor.locator("input").nth(0).fill(site)
+        await editor.locator("input").nth(2).fill("alice")
+        await editor.get_by_role("button", name="add").click()  # with the generated password
+
+    try:
+        first = await open_vault()
+        await first.locator(".nyx-vault input[type=password]").nth(0).fill(MASTER)
+        await first.locator(".nyx-vault input[type=password]").nth(1).fill(MASTER)
+        await first.check("#nyx-vault-agree")
+        await first.get_by_role("button", name="create the vault").click()
+        await first.wait_for_selector(".nyx-vault input[type=search]", timeout=20000)
+        await add(first, "https://one.example")
+        await expect(first.locator(".nyx-vault-row")).to_have_count(1)
+        second = await open_vault()
+        await unlock(second, MASTER)
+
+        await first.bring_to_front()
+        await first.get_by_role("button", name="change master password").click()
+        for answer in (MASTER, NEW_MASTER, NEW_MASTER):
+            await prompt(first, answer)
+        await expect(first.locator(".nyx-toast", has_text="master password changed")).to_be_visible(timeout=30000)
+
+        await second.bring_to_front()
+        await add(second, "https://lost.example")
+        await expect(second.get_by_text("changed in another tab or device").first).to_be_visible(timeout=15000)
+        await expect(second.get_by_text("The vault is locked.")).to_be_visible()
+        assert await db.fetchval("SELECT count(*) FROM vault_entries") == 1  # nothing unreadable was stored
+        await unlock(second, NEW_MASTER)
+        await add(second, "https://two.example")
+        await expect(second.locator(".nyx-vault-row")).to_have_count(2)
+    finally:
+        await context.close()
+        await db.execute("DELETE FROM vault_entries")
+        await db.execute("DELETE FROM vault_meta")

@@ -9,7 +9,7 @@
   <img alt="Redis" src="https://img.shields.io/badge/Redis-streams-1793d1?style=flat-square&logo=redis&logoColor=white">
   <img alt="Tailwind CSS v4" src="https://img.shields.io/badge/Tailwind-v4-1793d1?style=flat-square&logo=tailwindcss&logoColor=white">
   <img alt="WebXR" src="https://img.shields.io/badge/WebXR-Quest%203-1793d1?style=flat-square&logo=meta&logoColor=white">
-  <img alt="tests" src="https://img.shields.io/badge/tests-628%20passing-3fb950?style=flat-square">
+  <img alt="tests" src="https://img.shields.io/badge/tests-800%20passing-3fb950?style=flat-square">
   <img alt="regex" src="https://img.shields.io/badge/regex-0-3fb950?style=flat-square">
   <img alt="license" src="https://img.shields.io/badge/license-MIT-8b98a8?style=flat-square">
 </p>
@@ -337,7 +337,7 @@ Streaming (`"stream": true`) is supported. Responses carry `X-Neuronyx-Provider`
 * **Tasks:** say “draft an email to Priya saying I’m sick”, “play something calm”, “make a 5 slide deck about Mars”, “remind me to stretch in 20 minutes”… NYX acknowledges, waits **5 s** (new speech is merged and resets the timer; “cancel” drops it), then shows an app-like popup with the result to **Accept or Decline**.
 * Live sessions are stored as conversations, so they are searchable like any chat.
 * A **small disclaimer** states that speech recognition and AI accuracy are uncertain.
-* **Cloned voices on your own GPU (no Docker):** `uv run python scripts/setup_voiceclone.py --dir M:/NEURONYX/voiceclone --gpu amd-rdna4` (or `--gpu nvidia` / `cpu`, or `--torch-index <url>`) builds a separate venv with torch for your GPU and Chatterbox. Put the `NYX_VOICECLONE_*` lines it prints into `.env`. NEURONYX then runs the voice server itself:
+* **Cloned voices on your own GPU (no Docker):** `uv run python scripts/setup_voiceclone.py --dir D:/neuronyx-voice --gpu amd-rdna4` (or `--gpu nvidia` / `cpu`, or `--torch-index <url>`) builds a separate venv with torch for your GPU and Chatterbox. Put the `NYX_VOICECLONE_*` lines it prints into `.env`. NEURONYX then runs the voice server itself:
   * It starts with the first cloned-voice reply, and live talk warms it up as soon as a session with a cloned voice opens.
   * It stops after 15 idle minutes, so the GPU memory goes back to your LLM.
   * It listens only on 127.0.0.1 with a fresh key and gets none of NEURONYX's secrets.
@@ -479,11 +479,12 @@ See [SECURITY.md](SECURITY.md) for the full model. In short:
 * A **zero-knowledge password vault**: logins are encrypted and decrypted only in your browser, so the server stores ciphertext and no AI route can read it.
 * **No regular expressions anywhere**, in Python or JavaScript, enforced by tests and by the JS minifier itself.
 * **No N+1 queries**: every relationship is `lazy="raise"`, and tests assert constant query counts.
+* **Every list pages**: 50 rows at a time (200 at most), read straight from an index, so page 100 costs the same as page 1. More rows load as you scroll; lists never pull long texts or AI vectors they don't show. A test fails if a new list endpoint forgets to page.
 
 ## Tests & stress results
 
 ```text
-uv run pytest -q          →  628 passed, 2 skipped in 7:12   (33 test files, several driving a real headless Chromium; skips: symlinks need admin rights on Windows, and an opt-in screenshot capture)
+uv run pytest -q          →  800 passed, 2 skipped   (41 test files, several driving a real headless Chromium; about 2½ minutes when split into 7 parallel groups with their own NYX_TEST_DB / NYX_TEST_REDIS_DB; skips: symlinks need admin rights on Windows, and an opt-in screenshot capture)
 ```
 
 The suite boots the real app plus a **mock universe**: fake Gemma, Qwen, OpenAI and Gemini, an Anthropic SSE endpoint, EmbeddingGemma, Kokoro, Chatterbox, Whisper, a ClamAV daemon speaking the real protocol, and an SMTP sink. It drives the app over real HTTP, WebSockets and headless Chromium (fake microphone included), and fails on any console error, CSP violation or Trusted Types violation. It covers security, sandbox fuzzing, parallel jobs, the closed-tab failsafe, worker-crash recovery, routing and fallbacks, every feature area, and N+1 query counts.

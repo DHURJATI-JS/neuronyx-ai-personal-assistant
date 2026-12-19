@@ -57,11 +57,12 @@ APP_URL = f"http://127.0.0.1:{APP_PORT}"
 USERNAME = "tester"
 PASSWORD = "correct horse battery staple"
 REDIS_AUTH = f":{REDIS_PASSWORD}@" if REDIS_PASSWORD else ""
+REDIS_PORT = DOTENV.get("NYX_REDIS_URL", "").rpartition(":")[2].partition("/")[0] or "16379"  # wherever this machine runs it
 
 os.environ.update({
     "NYX_ENV": "test",
     "NYX_DATABASE_URL": f"postgresql+asyncpg://neuronyx:{DB_PASSWORD}@127.0.0.1:55432/{TEST_DB}",
-    "NYX_REDIS_URL": f"redis://{REDIS_AUTH}127.0.0.1:56379/{TEST_REDIS_DB}",
+    "NYX_REDIS_URL": f"redis://{REDIS_AUTH}127.0.0.1:{REDIS_PORT}/{TEST_REDIS_DB}",
     "NYX_DATA_DIR": str(DATA_DIR),
     "NYX_ADMIN_USERNAME": USERNAME,
     "NYX_ADMIN_PASSWORD": PASSWORD,

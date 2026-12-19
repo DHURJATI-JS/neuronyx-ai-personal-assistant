@@ -184,7 +184,7 @@ async def seed_media(c: httpx.AsyncClient) -> None:
         ("Focus Grid", "lofi", ["focus", "calm", "chill"], [[261.63, 329.63, 392.0], [220.0, 261.63, 329.63], [246.94, 293.66, 369.99], [196.0, 261.63, 329.63]], 72, False),
         ("Overdrive Protocol", "electronic", ["energetic", "upbeat", "intense"], [[329.63, 415.3, 493.88], [293.66, 369.99, 440.0], [277.18, 349.23, 415.3], [246.94, 311.13, 369.99]], 128, True),
     ]
-    existing = {item["title"] for item in (await c.get("/api/media?kind=audio")).json().get("items", [])}
+    existing = {item["title"] for item in (await c.get("/api/media?kind=audio&limit=200")).json().get("items", [])}
     for title, category, moods, chords, bpm, sparkle in tracks:
         if title in existing:
             continue

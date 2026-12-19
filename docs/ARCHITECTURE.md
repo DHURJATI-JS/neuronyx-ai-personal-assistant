@@ -25,6 +25,14 @@
    which also stores every version in `file_versions` (PostgreSQL BYTEA).
 8. Long/expensive work runs as a **job** (`core.jobs.enqueue`). Jobs survive closed tabs, run in parallel, retry,
    and are recovered if a worker dies. Stream progress with `ctx.progress()` / `ctx.delta()` / `ctx.emit()`.
+9. **Every list pages** with `core/paging.py`: `limit` (default 50, at most 200) and an opaque `cursor`; the answer
+   carries `next_cursor` (null = that was all). It is keyset paging ("the rows after this one", answered from an
+   index), never `OFFSET` and never a `COUNT(*)` to find the end. The sort order ends with the id, has an index in
+   `models.py` (added to existing installs at startup by `db._add_missing_indexes`), and has no NULLs
+   (`func.coalesce(col, FAR_FUTURE)`). Filters and searches run in SQL; a list never loads long text, big JSONB or
+   vectors it does not show (`embedding` / `tsv` are deferred: use them in SQL only). In the browser use `pager.js`
+   (`pager()` for lists, `allPages()` only where every row is truly needed, e.g. decrypting the vault).
+   `tests/test_paging_endpoints.py` fails when a new GET route neither pages nor says why not.
 
 ## Layout
 
@@ -160,7 +168,9 @@ results parser), `services/browser_library.py` (history upsert + cap, bookmarks,
 suggestions), `services/browser_downloads.py` (`browser.download` job → `store_upload` into `workspace/downloads`),
 `routers/browser.py` (`/browser`, `/api/browser/*`). Tables: `browser_visits`, `browser_bookmarks`,
 `browser_downloads`. Front end: `pages/browser.js` (tabs with per-tab history and AI results, private tabs,
-`about:history|bookmarks|downloads` pages).
+`about:history|bookmarks|downloads` pages). Lists page (see rule 9); the bookmarks bar, the folder names
+(`/bookmarks/folders`), the star (`POST /bookmarks/lookup`, a POST so private addresses stay out of access logs) and
+running downloads (`?active=true`) have small queries of their own. Exports read in batches from one snapshot.
 
 **Browser engine (live pages)** — `services/browser_engine.py`: one `ENGINE` runs Playwright + headless Chromium on
 its **own thread and event loop** (`ENGINE.call(fn, ...)` marshals a coroutine there; the engine never touches the
@@ -208,7 +218,11 @@ PBKDF2-SHA256 (600,000 iterations, random 16-byte salt) → a non-extractable AE
 JSON record (origin, title, username, password, notes) sealed with a fresh 12-byte IV. The server
 (`services/vault.py`, `routers/vault.py`, tables `vault_meta` + `vault_entries`) stores only `{iv, ct}` plus the KDF
 parameters and an encrypted check value, validates shape and size, caps the entry count, and makes `rekey`
-all-or-nothing (the submitted id set must match exactly). It can never decrypt anything, there is no recovery, and
+all-or-nothing (the submitted id set must match exactly; it answers `{configured, meta, rekeyed}`, not the entries).
+`GET /api/vault` returns the settings and the first page, `GET /api/vault/entries` the rest (200 per page); the browser
+loads every page or stays locked, and a cursor from before a re-key is refused. Every write carries `X-Vault-Key` (the
+public salt of the key it was encrypted with): after a master-password change elsewhere the server answers 412 instead
+of storing ciphertext under a key that no longer exists. It can never decrypt anything, there is no recovery, and
 `reset` needs the phrase `DELETE ALL PASSWORDS`. A policy test keeps the vault models out of every module except
 `models.py` and `services/vault.py`, so no AI route or job can query them. Other front-end code uses
 `vault.matches(origin)` / `reveal(id)` / `offerSave(...)` (each prompts to unlock if needed); the key is dropped on

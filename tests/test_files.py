@@ -31,9 +31,16 @@ async def upload(client, name: str, data: bytes, folder: str = ""):
 
 
 async def listing(client, path: str = "") -> dict:
-    resp = await client.get("/api/files", params={"path": path})
-    assert resp.status_code == 200, resp.text
-    return resp.json()
+    """The whole folder: every page of it."""
+    items, cursor = [], None
+    while True:
+        resp = await client.get("/api/files", params={"path": path, "limit": 200, **({"cursor": cursor} if cursor else {})})
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        items += data["items"]
+        cursor = data["next_cursor"]
+        if cursor is None:
+            return {**data, "items": items}
 
 
 def macro_docx() -> bytes:

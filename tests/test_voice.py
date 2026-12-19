@@ -59,9 +59,8 @@ async def make_character(client, name="Aria", seconds: float | None = 7.0, photo
 
 async def wait_clone_ready(client, character_id: int) -> dict:
     async def ready():
-        chars = (await client.get("/api/characters")).json()["characters"]
-        found = next((c for c in chars if c["id"] == character_id), None)
-        return found if found and found["clone_ready"] else None
+        found = (await client.get(f"/api/characters/{character_id}")).json()
+        return found if found["clone_ready"] else None
 
     return await wait_until(ready, timeout=20)
 

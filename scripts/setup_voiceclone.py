@@ -1,6 +1,6 @@
 """Set up NEURONYX's own voice-clone server: a separate venv with torch for YOUR GPU + chatterbox-tts.
 
-    uv run python scripts/setup_voiceclone.py --dir M:/NEURONYX/voiceclone --gpu amd-rdna4
+    uv run python scripts/setup_voiceclone.py --dir D:/neuronyx-voice --gpu amd-rdna4
     uv run python scripts/setup_voiceclone.py --dir D:/voiceclone --gpu nvidia
     uv run python scripts/setup_voiceclone.py --dir D:/voiceclone --torch-index https://...   (any other torch build)
 

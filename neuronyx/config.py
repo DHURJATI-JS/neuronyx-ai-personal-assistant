@@ -73,7 +73,7 @@ class Settings(BaseSettings):
 
     # -------------------------------------------------------------- storage
     database_url: str = "postgresql+asyncpg://neuronyx:neuronyx@127.0.0.1:55432/neuronyx"
-    redis_url: str = "redis://127.0.0.1:56379/0"
+    redis_url: str = "redis://127.0.0.1:16379/0"
     redis_max_connections: int = 512
     data_dir: Path = ROOT_DIR / "data"
     db_pool_size: int = 10
