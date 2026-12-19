@@ -10,9 +10,11 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import get_settings
 from ..core.jobs import JobCancelled, JobContext, JobFatal, enqueue, handler
+from ..core.paging import DEFAULT_PAGE, Page, fetch_page
 from ..core.text import first_line, truncate_chars
 from ..db import session_scope
 from ..llm.base import AllProvidersFailed, ChatMessage
@@ -98,13 +100,21 @@ async def build_system_prompt(
     return "\n\n".join(parts)
 
 
-async def history(conversation_id: int, limit: int = HISTORY_LIMIT, before_id: int | None = None) -> list[Message]:
+async def message_page(db: AsyncSession, conversation_id: int, *, limit: int, cursor: str | None = None,
+                       before_id: int | None = None) -> Page:
+    """The newest messages, in reading order; ``next_cursor`` leads to the ones before them."""
+    stmt = select(Message).where(Message.conversation_id == conversation_id)
+    if before_id is not None:
+        stmt = stmt.where(Message.id < before_id)
+    page = await fetch_page(db, stmt, [Message.id.desc()], limit=limit, cursor=cursor)
+    page.items.reverse()
+    return page
+
+
+async def history(conversation_id: int, limit: int = HISTORY_LIMIT) -> list[Message]:
+    """The last turns of a conversation: what the model gets to see."""
     async with session_scope() as db:
-        stmt = select(Message).where(Message.conversation_id == conversation_id)
-        if before_id is not None:
-            stmt = stmt.where(Message.id < before_id)
-        rows = (await db.execute(stmt.order_by(Message.id.desc()).limit(limit))).scalars().all()
-    return list(reversed(rows))
+        return (await message_page(db, conversation_id, limit=limit)).items
 
 
 def serialize_message(message: Message) -> dict[str, Any]:
@@ -389,34 +399,39 @@ async def regenerate(message_id: int) -> dict[str, Any]:
     return payload
 
 
-async def list_conversations(limit: int = 100, mode: str | None = None) -> list[dict[str, Any]]:
-    counts = (
-        select(Message.conversation_id, func.count(Message.id).label("n"))
-        .group_by(Message.conversation_id)
-        .subquery()
-    )
-    stmt = (
-        select(Conversation, Character.name, Character.photo_file, func.coalesce(counts.c.n, 0))
-        .outerjoin(Character, Character.id == Conversation.character_id)
-        .outerjoin(counts, counts.c.conversation_id == Conversation.id)
-        .order_by(Conversation.pinned.desc(), Conversation.last_message_at.desc())
-        .limit(limit)
-    )
+async def list_conversations(limit: int = DEFAULT_PAGE, mode: str | None = None, *, query: str = "", cursor: str | None = None) -> Page:
+    """Pinned first, then the latest activity; ``query`` finds titles containing every word of it.
+
+    Two short queries however many sessions and messages there are: the page itself, then the message counts of just
+    those sessions."""
+    stmt = select(
+        Conversation.id, Conversation.title, Conversation.mode, Conversation.pinned, Conversation.character_id,
+        Conversation.last_message_at, Character.name, Character.photo_file,
+    ).outerjoin(Character, Character.id == Conversation.character_id)
     if mode:
         stmt = stmt.where(Conversation.mode == mode)
+    for word in query.replace("\x00", " ").split():
+        stmt = stmt.where(Conversation.title.icontains(word, autoescape=True))
+    order = [Conversation.pinned.desc(), Conversation.last_message_at.desc(), Conversation.id.desc()]
     async with session_scope() as db:
-        rows = (await db.execute(stmt)).all()
-    return [
+        page = await fetch_page(db, stmt, order, limit=limit, cursor=cursor)
+        counted = (
+            select(Message.conversation_id, func.count(Message.id))
+            .where(Message.conversation_id.in_([row[0] for row in page.items]))
+            .group_by(Message.conversation_id)
+        )
+        counts = {row[0]: row[1] for row in await db.execute(counted)}
+    return Page([
         {
-            "id": conv.id,
-            "title": conv.title,
-            "mode": conv.mode,
-            "pinned": conv.pinned,
-            "character_id": conv.character_id,
+            "id": conversation_id,
+            "title": title,
+            "mode": kind,
+            "pinned": pinned,
+            "character_id": character_id,
             "character_name": name,
             "character_photo": photo,
-            "messages": count,
-            "last_message_at": conv.last_message_at.isoformat() if conv.last_message_at else None,
+            "messages": counts.get(conversation_id, 0),
+            "last_message_at": last_message_at.isoformat(),
         }
-        for conv, name, photo, count in rows
-    ]
+        for conversation_id, title, kind, pinned, character_id, last_message_at, name, photo in page.items
+    ], page.next_cursor)

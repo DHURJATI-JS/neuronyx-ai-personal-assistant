@@ -5,8 +5,8 @@ the AI, together capped at NYX_BROWSER_READING_COPY_KB. The server fetches the p
 fetcher as every page; a client never supplies page content. One row per address: saving an address again refreshes
 its copy, moves it back to the top as unread and keeps the summary and reading position when the text did not change.
 Reading progress (0-1 of the scrollable height of the saved copy) is saved while the user scrolls; crossing 90 %
-marks the item read. Lists are one query plus one for the counts; every write is a single statement (no N+1). The
-list keeps NYX_BROWSER_READING_CAP items (read ones are pruned first, oldest first).
+marks the item read. A list is one page: one query plus one for the counts; every write is a single statement (no
+N+1). The list keeps NYX_BROWSER_READING_CAP items (read ones are pruned first, oldest first).
 """
 
 from __future__ import annotations
@@ -18,9 +18,10 @@ from urllib.parse import urlsplit
 
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.orm import undefer
+from sqlalchemy.orm import defer, undefer
 
 from ..config import get_settings
+from ..core.paging import DEFAULT_PAGE, fetch_page
 from ..db import session_scope
 from ..models import ReadingItem
 from . import browser
@@ -28,13 +29,18 @@ from .browser_library import LibraryError, _contains, _iso, clean_text, clean_ur
 
 READ_AT = 0.9  # progress that counts as "read to the end"
 MAX_SUMMARY = 20000
+SUMMARY_PREVIEW = 1500  # characters of the AI summary in a list ("summary_cut": the item itself has the rest)
 EXCERPT = 280
 GONE = "this reading-list item is gone"
+ORDERS = {
+    "newest": (ReadingItem.added_at.desc(), ReadingItem.id.desc()),
+    "shortest": (ReadingItem.words.asc(), ReadingItem.added_at.desc(), ReadingItem.id.desc()),
+}
 
 
-def item_json(row: ReadingItem, *, copy: bool = False) -> dict[str, Any]:
+def item_json(row: ReadingItem, *, copy: bool = False, summary: str | None = None) -> dict[str, Any]:
     out = {"id": row.id, "url": row.url, "title": row.title, "site": row.site, "excerpt": row.excerpt,
-           "words": row.words, "minutes": row.minutes, "summary": row.summary, "progress": round(row.progress or 0.0, 4),
+           "words": row.words, "minutes": row.minutes, "summary": row.summary if summary is None else summary, "progress": round(row.progress or 0.0, 4),
            "scroll": row.scroll, "read": row.read_at is not None, "read_at": _iso(row.read_at),
            "added_at": _iso(row.added_at), "saved_at": _iso(row.saved_at), "truncated": row.truncated,
            "copy_bytes": row.copy_bytes}
@@ -144,8 +150,11 @@ async def save(url: str, *, private: bool = False, summary: str | None = None, p
 
 
 # ------------------------------------------------------------------ reading
-async def list_items(query: str = "", view: str = "all", sort: str = "newest", limit: int = 500) -> dict[str, Any]:
-    stmt = select(ReadingItem)  # the offline copy columns are deferred: never loaded for a list
+async def list_items(query: str = "", view: str = "all", sort: str = "newest", *, limit: int = DEFAULT_PAGE,
+                     cursor: str | None = None) -> dict[str, Any]:
+    # the offline copy columns are deferred in the model: never loaded for a list. Long summaries are cut.
+    stmt = select(ReadingItem, func.left(ReadingItem.summary, SUMMARY_PREVIEW), func.length(ReadingItem.summary) > SUMMARY_PREVIEW)
+    stmt = stmt.options(defer(ReadingItem.summary))
     if view == "unread":
         stmt = stmt.where(ReadingItem.read_at.is_(None))
     elif view == "read":
@@ -154,14 +163,11 @@ async def list_items(query: str = "", view: str = "all", sort: str = "newest", l
     if needle:
         stmt = stmt.where(or_(*(_contains(column, needle) for column in (
             ReadingItem.title, ReadingItem.url, ReadingItem.site, ReadingItem.excerpt, ReadingItem.summary))))
-    if sort == "shortest":
-        stmt = stmt.order_by(ReadingItem.words.asc(), ReadingItem.added_at.desc(), ReadingItem.id.desc())
-    else:
-        stmt = stmt.order_by(ReadingItem.added_at.desc(), ReadingItem.id.desc())
     async with session_scope() as db:
-        rows = (await db.execute(stmt.limit(limit))).scalars().all()
+        page = await fetch_page(db, stmt, ORDERS[sort], limit=limit, cursor=cursor, tag=sort)
         tally = await _counts(db)
-    return {"items": [item_json(r) for r in rows], "counts": tally}
+    items = [{**item_json(row, summary=summary), "summary_cut": cut} for row, summary, cut in page.items]
+    return {"items": items, "counts": tally, "next_cursor": page.next_cursor}
 
 
 async def get_item(item_id: int) -> dict[str, Any]:
@@ -278,8 +284,6 @@ async def bulk(action: str, ids: list[int]) -> dict[str, Any]:
 
 async def clear_read() -> dict[str, Any]:
     async with session_scope() as db:
-        result = await db.execute(delete(ReadingItem).where(ReadingItem.read_at.is_not(None)).returning(ReadingItem.id)
-                                  .execution_options(synchronize_session=False))
-        deleted = len(result.scalars().all())
+        deleted = (await db.execute(delete(ReadingItem).where(ReadingItem.read_at.is_not(None)))).rowcount
         tally = await _counts(db)
     return {"deleted": deleted, "counts": tally}

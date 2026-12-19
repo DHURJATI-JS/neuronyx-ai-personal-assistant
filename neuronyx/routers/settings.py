@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from ..config import get_settings
+from ..core.paging import DEFAULT_PAGE, PageCursor, PageLimit, list_page
 from ..redisx import get_redis, key
 from ..security.auth import api_user, page_user
 from ..security.sessions import COOKIE, Session
@@ -134,38 +135,53 @@ def _iso(value: Any) -> str | None:
         return None
 
 
+async def _session_names(prefix: str = "") -> list[str]:
+    """Hashed ids of the signed-in browsers. SCAN, never KEYS (which blocks Redis for everybody); SCAN may repeat a name."""
+    found = {name async for name in get_redis().scan_iter(match=key("sess", prefix + "*"), count=500)}
+    return [name.decode().rpartition(":")[2] for name in found]
+
+
 async def _session_records() -> list[tuple[str, dict[str, Any]]]:
-    redis = get_redis()
-    names = [name async for name in redis.scan_iter(match=key("sess", "*"), count=500)]
-    if not names:
-        return []
-    values = await redis.mget(names)
+    names = await _session_names()
     records: list[tuple[str, dict[str, Any]]] = []
-    for name, raw in zip(names, values):
-        if raw is None:
-            continue
-        try:
-            data = json.loads(raw)
-        except ValueError:
-            continue
-        label = name.decode() if isinstance(name, bytes) else str(name)
-        records.append((label.rpartition(":")[2], data))
+    for start in range(0, len(names), 500):  # one MGET for (up to) 500 sessions, not one GET each
+        batch = names[start:start + 500]
+        for name, raw in zip(batch, await get_redis().mget([key("sess", name) for name in batch])):
+            try:
+                data = json.loads(raw or b"null")
+            except ValueError:
+                continue
+            if isinstance(data, dict):  # None: it expired just now
+                records.append((name, data))
     return records
 
 
+def _last_seen_first(record: tuple[str, dict[str, Any]]) -> tuple[int, str]:
+    name, data = record
+    try:
+        return -int(float(data.get("seen") or 0) * 1000), name
+    except (TypeError, ValueError, OverflowError):
+        return 0, name
+
+
 @router.get("/api/settings/sessions")
-async def sessions(session: Session = Depends(api_user)) -> dict[str, Any]:
-    items = []
-    for sid_hash, data in await _session_records():
-        items.append({
-            "id": sid_hash[:12],
-            "ip": data.get("ip", ""),
-            "created_at": _iso(data.get("iat")),
-            "last_seen": _iso(data.get("seen")),
-            "current": sid_hash == session.sid_hash,
-        })
-    items.sort(key=lambda item: item["last_seen"] or "", reverse=True)
-    return {"sessions": items, "count": len(items)}
+async def sessions(limit: PageLimit = DEFAULT_PAGE, cursor: PageCursor = None, session: Session = Depends(api_user)) -> dict[str, Any]:
+    records = sorted(await _session_records(), key=_last_seen_first)
+    page = list_page(records, _last_seen_first, limit=limit, cursor=cursor)
+    return {
+        "sessions": [
+            {
+                "id": sid_hash[:12],
+                "ip": data.get("ip", ""),
+                "created_at": _iso(data.get("iat")),
+                "last_seen": _iso(data.get("seen")),
+                "current": sid_hash == session.sid_hash,
+            }
+            for sid_hash, data in page.items
+        ],
+        "count": len(records),
+        "next_cursor": page.next_cursor,
+    }
 
 
 @router.delete("/api/settings/sessions/{short_id}")
@@ -173,7 +189,7 @@ async def revoke_session(short_id: str, session: Session = Depends(api_user)):
     short_id = short_id.strip().lower()
     if len(short_id) < 8 or any(ch not in "0123456789abcdef" for ch in short_id):
         raise HTTPException(400, "invalid session id")
-    matches = [sid for sid, _ in await _session_records() if sid.startswith(short_id)]
+    matches = await _session_names(short_id)  # hex only: safe inside a SCAN pattern
     if not matches:
         raise HTTPException(404, "session not found")
     if len(matches) > 1:

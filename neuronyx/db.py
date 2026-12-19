@@ -20,6 +20,8 @@ from .models import Base
 _engine: AsyncEngine | None = None
 _sessionmaker: async_sessionmaker[AsyncSession] | None = None
 
+SCHEMA_LOCK = 0x4E5958  # "NYX": one process at a time creates / upgrades the schema
+
 query_counter: contextvars.ContextVar[list[int] | None] = contextvars.ContextVar("nyx_query_counter", default=None)
 
 
@@ -77,9 +79,11 @@ async def get_session() -> AsyncIterator[AsyncSession]:
 async def init_db() -> None:
     engine = get_engine()
     async with engine.begin() as conn:
+        await conn.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": SCHEMA_LOCK})  # app + extra workers may start together
         await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         await conn.run_sync(Base.metadata.create_all)
         await conn.run_sync(_add_missing_columns)
+        await conn.run_sync(_add_missing_indexes)
 
 
 def _add_missing_columns(sync_conn) -> None:
@@ -102,6 +106,20 @@ def _add_missing_columns(sync_conn) -> None:
             ddl = str(CreateColumn(column).compile(dialect=sync_conn.dialect))
             ddl = ddl.replace(" NOT NULL", "")
             sync_conn.execute(text(f'ALTER TABLE "{table.name}" ADD COLUMN IF NOT EXISTS {ddl}'))
+
+
+def _add_missing_indexes(sync_conn) -> None:
+    """The same for indexes: ``create_all`` only creates them together with a new table, so an install that already
+    has data would never get the ones added later (and its lists would sort whole tables)."""
+    from sqlalchemy import inspect as sa_inspect
+    from sqlalchemy.schema import CreateIndex
+
+    inspector = sa_inspect(sync_conn)
+    for table in Base.metadata.sorted_tables:
+        existing = {index["name"] for index in inspector.get_indexes(table.name)}
+        for index in table.indexes:
+            if index.name not in existing:
+                sync_conn.execute(CreateIndex(index, if_not_exists=True))
 
 
 async def dispose_engine() -> None:

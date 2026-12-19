@@ -7,6 +7,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 
+from ..core.paging import DEFAULT_PAGE, PageCursor, PageLimit, fetch_page
 from ..db import session_scope
 from ..models import MemoryFact
 from ..security.auth import api_user
@@ -21,13 +22,14 @@ async def suggestions(context: Literal["email", "chat", "doc"] = "chat", limit: 
 
 
 @router.get("/api/memory/facts")
-async def facts(include_dismissed: bool = False, session=Depends(api_user)):
-    stmt = select(MemoryFact).order_by(MemoryFact.created_at.desc()).limit(200)
+async def facts(include_dismissed: bool = False, limit: PageLimit = DEFAULT_PAGE, cursor: PageCursor = None, session=Depends(api_user)):
+    """Newest first. ``stats`` counts every message, so only the first page carries it."""
+    stmt = select(MemoryFact, MemoryFact.embedding.is_not(None))  # never the vectors themselves
     if not include_dismissed:
         stmt = stmt.where(MemoryFact.dismissed.is_(False))
     async with session_scope() as db:
-        rows = (await db.execute(stmt)).scalars().all()
-    return {
+        page = await fetch_page(db, stmt, [MemoryFact.created_at.desc(), MemoryFact.id.desc()], limit=limit, cursor=cursor)
+    data = {
         "facts": [
             {
                 "id": f.id,
@@ -37,12 +39,15 @@ async def facts(include_dismissed: bool = False, session=Depends(api_user)):
                 "dismissed": f.dismissed,
                 "created_at": f.created_at.isoformat(),
                 "expires_at": f.expires_at.isoformat() if f.expires_at else None,
-                "embedded": f.embedding is not None,
+                "embedded": embedded,
             }
-            for f in rows
+            for f, embedded in page.items
         ],
-        "stats": await memory_service.stats(),
+        "next_cursor": page.next_cursor,
     }
+    if not cursor:
+        data["stats"] = await memory_service.stats()
+    return data
 
 
 @router.post("/api/memory/facts/{fact_id}/dismiss")

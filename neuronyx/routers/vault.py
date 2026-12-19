@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
+from ..core.paging import MAX_PAGE, PageCursor, PageLimit
 from ..security.auth import api_user
 from ..security.ratelimit import hit
 from ..services import vault
@@ -23,6 +24,10 @@ async def _writes() -> None:
 
 def _http(exc: vault.VaultError) -> HTTPException:
     return HTTPException(exc.status, str(exc))
+
+
+# which key a write was encrypted with: the salt of the vault as it was when this browser unlocked it
+VaultKey = Annotated[str, Header(alias="X-Vault-Key", max_length=64)]
 
 
 class Sealed(BaseModel):
@@ -58,8 +63,17 @@ class ResetIn(BaseModel):
 
 
 @router.get("/api/vault")
-async def get_vault(session=Depends(api_user)):
-    return await vault.snapshot()
+async def get_vault(limit: PageLimit = MAX_PAGE, session=Depends(api_user)):
+    """The settings and the first page of entries; the other pages come from /api/vault/entries."""
+    return await vault.snapshot(limit)
+
+
+@router.get("/api/vault/entries")
+async def get_entries(limit: PageLimit = MAX_PAGE, cursor: PageCursor = None, session=Depends(api_user)):
+    try:
+        return await vault.entries(limit, cursor)
+    except vault.VaultError as exc:
+        raise _http(exc) from exc
 
 
 @router.post("/api/vault/setup")
@@ -72,28 +86,28 @@ async def setup(body: SetupIn, session=Depends(api_user)):
 
 
 @router.post("/api/vault/entries")
-async def add(body: Sealed, session=Depends(api_user)):
+async def add(body: Sealed, key_id: VaultKey, session=Depends(api_user)):
     await _writes()
     try:
-        return (await vault.add([body.model_dump()]))[0]
+        return (await vault.add([body.model_dump()], key_id))[0]
     except vault.VaultError as exc:
         raise _http(exc) from exc
 
 
 @router.post("/api/vault/entries/batch")
-async def add_many(body: BatchIn, session=Depends(api_user)):
+async def add_many(body: BatchIn, key_id: VaultKey, session=Depends(api_user)):
     await _writes()
     try:
-        return {"entries": await vault.add([item.model_dump() for item in body.entries])}
+        return {"entries": await vault.add([item.model_dump() for item in body.entries], key_id)}
     except vault.VaultError as exc:
         raise _http(exc) from exc
 
 
 @router.put("/api/vault/entries/{entry_id}")
-async def update(entry_id: int, body: Sealed, session=Depends(api_user)):
+async def update(entry_id: int, body: Sealed, key_id: VaultKey, session=Depends(api_user)):
     await _writes()
     try:
-        return await vault.update(entry_id, body.model_dump())
+        return await vault.update(entry_id, body.model_dump(), key_id)
     except vault.VaultError as exc:
         raise _http(exc) from exc
 
@@ -109,10 +123,10 @@ async def remove(entry_id: int, session=Depends(api_user)):
 
 
 @router.post("/api/vault/rekey")
-async def rekey(body: RekeyIn, session=Depends(api_user)):
+async def rekey(body: RekeyIn, key_id: VaultKey, session=Depends(api_user)):
     await _writes()
     try:
-        return await vault.rekey(body.model_dump())
+        return await vault.rekey(body.model_dump(), key_id)
     except vault.VaultError as exc:
         raise _http(exc) from exc
 

@@ -369,13 +369,16 @@ async def _vector_ids(query_vec: list[float], limit: int, exclude_conversation: 
         return [(row[0], float(row[1])) for row in (await db.execute(stmt)).all()]
 
 
+HIT_CHARS = 4000  # search results and recalled snippets show far less; never read whole messages for them
+
+
 async def _text_ids(query: str, limit: int, exclude_conversation: int | None, roles: tuple[str, ...]) -> list[tuple[int, float]]:
     tsquery = func.websearch_to_tsquery("english", query)
     rank = func.ts_rank_cd(Message.tsv, tsquery)
     stmt = (
         select(Message.id, cast(rank, Float).label("rank"))
         .where(Message.tsv.op("@@")(tsquery), Message.status == "done", Message.role.in_(roles))
-        .order_by(rank.desc())
+        .order_by(rank.desc(), Message.id.desc())  # equal ranks keep their order from page to page
         .limit(limit)
     )
     if exclude_conversation is not None:
@@ -423,7 +426,7 @@ async def hybrid_search(
         rows = (
             await db.execute(
                 select(Message.id, Message.conversation_id, Conversation.title, Conversation.mode, Message.role,
-                       Message.content, Message.created_at)
+                       func.left(Message.content, HIT_CHARS), Message.created_at)
                 .join(Conversation, Conversation.id == Message.conversation_id)
                 .where(Message.id.in_(top_ids))
             )
@@ -453,7 +456,7 @@ async def recall(query: str, exclude_conversation: int | None, limit: int = 6, m
         rows = (
             await db.execute(
                 select(Message.id, Message.conversation_id, Conversation.title, Conversation.mode, Message.role,
-                       Message.content, Message.created_at)
+                       func.left(Message.content, HIT_CHARS), Message.created_at)
                 .join(Conversation, Conversation.id == Message.conversation_id)
                 .where(Message.id.in_(list(sims)))
             )

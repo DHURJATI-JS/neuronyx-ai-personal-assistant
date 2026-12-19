@@ -28,6 +28,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Upl
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
+from ..core.paging import DEFAULT_PAGE, PageCursor, PageLimit
 from ..security import csrf
 from ..security.auth import api_user
 from ..security.ratelimit import hit
@@ -336,6 +337,11 @@ def _host(value: str) -> str:
 @router.get("/api/browser/sites/{host}")
 async def get_site(host: str, session=Depends(api_user)):
     return await blocker.site_json(_host(host))
+
+
+@router.get("/api/browser/sites/{host}/components")
+async def get_components(host: str, limit: PageLimit = DEFAULT_PAGE, cursor: PageCursor = None, session=Depends(api_user)):
+    return await blocker.list_components(_host(host), limit=limit, cursor=cursor)
 
 
 class SiteIn(BaseModel):

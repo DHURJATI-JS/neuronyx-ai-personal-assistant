@@ -33,11 +33,12 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from ..core.jobs import JobContext, JobFatal, enqueue, handler
 from ..config import get_settings
+from ..core.paging import DEFAULT_PAGE, fetch_page
 from ..core.paths import get_paths
 from ..db import session_scope
 from ..models import BrowserComponent, BrowserSite
 from . import browser
-from .browser_library import LibraryError, _iso
+from .browser_library import LibraryError, _iso, in_batches, one_snapshot
 from .settings_store import get_setting, set_setting
 
 PREFS_KEY = "browser"
@@ -511,13 +512,21 @@ async def _update_prefs(changes: dict[str, Any]) -> dict[str, Any]:
     return prefs_json()
 
 
+async def list_components(host: str, *, limit: int = DEFAULT_PAGE, cursor: str | None = None) -> dict[str, Any]:
+    """One page of the components the user hid on a site, oldest first."""
+    stmt = select(BrowserComponent).where(BrowserComponent.site == site_of(host))
+    async with session_scope() as db:
+        page = await fetch_page(db, stmt, [BrowserComponent.id.asc()], limit=limit, cursor=cursor)
+    return {"components": [{"id": r.id, "selector": r.selector, "note": r.note, "created_at": _iso(r.created_at)} for r in page.items],
+            "next_cursor": page.next_cursor}
+
+
 async def site_json(host: str) -> dict[str, Any]:
+    """The choices for one site and the first page of its hidden components."""
     await load()
     site = site_of(host)
-    async with session_scope() as db:
-        rows = (await db.execute(select(BrowserComponent).where(BrowserComponent.site == site).order_by(BrowserComponent.id))).scalars().all()
     return {"site": site, "allow_ads": site in STATE.allow_ads, "dark": STATE.dark.get(site, ""), "effective_dark": dark_for(host),
-            "components": [{"id": r.id, "selector": r.selector, "note": r.note, "created_at": _iso(r.created_at)} for r in rows]}
+            **(await list_components(host))}
 
 
 async def set_site(host: str, *, allow_ads: bool | None = None, dark: str | None = None) -> dict[str, Any]:
@@ -564,14 +573,19 @@ async def remove_components(host: str, ids: list[int] | None = None) -> dict[str
 
 
 async def export_settings() -> dict[str, Any]:
+    """Everything, read in batches."""
     await load()
+    sites: list[dict[str, Any]] = []
+    components: list[dict[str, Any]] = []
     async with session_scope() as db:
-        sites = (await db.execute(select(BrowserSite).order_by(BrowserSite.site))).scalars().all()
-        components = (await db.execute(select(BrowserComponent).order_by(BrowserComponent.site, BrowserComponent.id))).scalars().all()
+        await one_snapshot(db)
+        async for rows in in_batches(db, select(BrowserSite.site, BrowserSite.allow_ads, BrowserSite.dark), [BrowserSite.site.asc()]):
+            sites += [{"site": site, "allow_ads": allow_ads, "dark": dark} for site, allow_ads, dark in rows]
+        stmt = select(BrowserComponent.site, BrowserComponent.selector, BrowserComponent.note)
+        async for rows in in_batches(db, stmt, [BrowserComponent.site.asc(), BrowserComponent.id.asc()]):
+            components += [{"site": site, "selector": selector, "note": note} for site, selector, note in rows]
     return {"format": "neuronyx-browser-blocker/1", "exported_at": datetime.now(UTC).isoformat(),
-            "adblock": STATE.prefs.get("adblock", True), "lists": STATE.prefs.get("lists", {}),
-            "sites": [{"site": s.site, "allow_ads": s.allow_ads, "dark": s.dark} for s in sites],
-            "components": [{"site": c.site, "selector": c.selector, "note": c.note} for c in components]}
+            "adblock": STATE.prefs.get("adblock", True), "lists": STATE.prefs.get("lists", {}), "sites": sites, "components": components}
 
 
 async def import_settings(data: dict[str, Any]) -> dict[str, int]:

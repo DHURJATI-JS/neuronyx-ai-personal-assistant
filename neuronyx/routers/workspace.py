@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import uuid
-from typing import Literal
+from typing import Annotated, Literal
 
 import aiofiles
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from ..config import get_settings
+from ..core.paging import DEFAULT_PAGE, PageCursor, PageLimit
 from ..core.paths import get_paths, workspace
 from ..core.recycle import RecycleError
 from ..core.sandbox import SandboxViolation
@@ -21,6 +22,7 @@ from ..templating import render
 
 router = APIRouter()
 CHUNK = 1024 * 1024
+FolderCursor = Annotated[str | None, Query(max_length=2400)]  # holds a file name twice: up to 255 characters of 3 bytes each
 
 
 def _http(exc: Exception) -> HTTPException:
@@ -43,9 +45,9 @@ async def files_page(request: Request, path: str = "", tab: str = "workspace", s
 
 
 @router.get("/api/files")
-async def list_files(path: str = Query("", max_length=400), session=Depends(api_user)):
+async def list_files(path: str = Query("", max_length=400), limit: PageLimit = DEFAULT_PAGE, cursor: FolderCursor = None, session=Depends(api_user)):
     try:
-        return await ws.list_folder(path)
+        return await ws.list_folder(path, limit, cursor)
     except (ws.WorkspaceError, SandboxViolation) as exc:
         raise _http(exc) from exc
 
@@ -174,8 +176,8 @@ async def preview(path: str = Query(min_length=1, max_length=400), session=Depen
 
 # --------------------------------------------------------------- quarantine
 @router.get("/api/files/quarantine")
-async def quarantine(session=Depends(api_user)):
-    return {"items": await ws.list_quarantine()}
+async def quarantine(limit: PageLimit = DEFAULT_PAGE, cursor: PageCursor = None, session=Depends(api_user)):
+    return await ws.list_quarantine(limit, cursor)
 
 
 class ConfirmIn(BaseModel):

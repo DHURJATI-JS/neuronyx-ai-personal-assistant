@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi.responses import FileResponse
 
 from ..config import get_settings
+from ..core.paging import DEFAULT_PAGE, PageCursor, PageLimit
 from ..security.auth import api_user, page_user
 from ..services import characters as characters_service
 from ..services.characters import CharacterError
@@ -23,9 +24,17 @@ async def characters_page(request: Request, session=Depends(page_user)):
 
 
 @router.get("/api/characters")
-async def list_characters(session=Depends(api_user)):
-    characters, active_id = await characters_service.list_characters()
-    return {"characters": characters, "active_id": active_id}
+async def list_characters(limit: PageLimit = DEFAULT_PAGE, cursor: PageCursor = None, session=Depends(api_user)):
+    return await characters_service.page_of_characters(limit, cursor)
+
+
+@router.get("/api/characters/{character_id}")
+async def one_character(character_id: int, session=Depends(api_user)):
+    """Everything about one character: the list shortens the persona."""
+    character = await characters_service.get_character(character_id)
+    if character is None:
+        raise HTTPException(404, "character not found")
+    return characters_service.character_json(character)
 
 
 async def _read(upload: UploadFile | None, limit_mb: int) -> tuple[bytes, str] | None:

@@ -15,9 +15,11 @@ import logging
 import time
 from typing import Any
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.orm import defer
 
 from ..core.jobs import JobContext, JobFatal, enqueue, handler
+from ..core.paging import DEFAULT_PAGE, Page, fetch_page
 from ..core.text import first_line, slugify, truncate_chars
 from ..db import session_scope
 from ..llm.base import AllProvidersFailed, ChatMessage
@@ -112,18 +114,22 @@ def messages_for(kind: str, request: dict[str, Any]) -> list[ChatMessage]:
     return [ChatMessage("system", system), ChatMessage("user", "Plan details:\n" + request_text(request))]
 
 
-def serialize(plan: Plan, full: bool = True) -> dict[str, Any]:
+def _row(plan: Plan, start: str) -> dict[str, Any]:
+    """What a list shows; ``start`` is the beginning of the plan's text."""
     return {
         "id": plan.id,
         "kind": plan.kind,
         "title": plan.title,
         "status": plan.status,
-        "request": plan.request,
-        "output": plan.output if full else "",
-        "snippet": truncate_chars(" ".join((plan.output or "").split()), 140),
+        "output": "",
+        "snippet": truncate_chars(" ".join(start.split()), 140),
         "job_id": plan.job_id,
         "created_at": plan.created_at.isoformat() if plan.created_at else None,
     }
+
+
+def serialize(plan: Plan) -> dict[str, Any]:
+    return {**_row(plan, plan.output or ""), "request": plan.request, "output": plan.output}
 
 
 def normalize_request(kind: str, request: dict[str, Any]) -> dict[str, Any]:
@@ -225,13 +231,14 @@ async def generate_job(ctx: JobContext) -> dict[str, Any]:
     return {"plan_id": plan_id, "provider": info.get("provider"), "chars": len(text), "link": f"/planner?plan={plan_id}"}
 
 
-async def list_plans(kind: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
-    stmt = select(Plan).order_by(Plan.created_at.desc()).limit(limit)
+async def list_plans(kind: str | None = None, limit: int = DEFAULT_PAGE, cursor: str | None = None) -> Page:
+    """Newest first, without the form (``request``) and the text (``output``): ``get_plan`` has both."""
+    stmt = select(Plan, func.left(Plan.output, 300)).options(defer(Plan.output, raiseload=True), defer(Plan.request, raiseload=True))
     if kind in KINDS:
         stmt = stmt.where(Plan.kind == kind)
     async with session_scope() as db:
-        rows = (await db.execute(stmt)).scalars().all()
-    return [serialize(plan, full=False) for plan in rows]
+        page = await fetch_page(db, stmt, [Plan.created_at.desc(), Plan.id.desc()], limit=limit, cursor=cursor)
+    return Page([_row(plan, start or "") for plan, start in page.items], page.next_cursor)
 
 
 async def get_plan(plan_id: int) -> dict[str, Any] | None:

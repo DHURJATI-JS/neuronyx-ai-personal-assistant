@@ -7,6 +7,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from ..core.paging import DEFAULT_PAGE, PageCursor, PageLimit
 from ..core.ranges import ranged_file_response
 from ..security.auth import api_user, page_user
 from ..security.ratelimit import hit
@@ -33,10 +34,11 @@ async def list_media(
     category: str | None = Query(default=None, max_length=80),
     mood: str | None = Query(default=None, max_length=32),
     q: str | None = Query(default=None, max_length=100),
-    limit: int = Query(200, ge=1, le=1000),
+    limit: PageLimit = DEFAULT_PAGE,
+    cursor: PageCursor = None,
     session=Depends(api_user),
 ):
-    return {"items": await media_service.list_media(kind, category, mood, q, limit)}
+    return await media_service.list_media(kind, category, mood, q, limit, cursor)
 
 
 @router.get("/api/media/facets")

@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from ..core.paging import PageCursor, PageLimit
 from ..security.auth import api_user
 from ..services import actions as actions_service
 from ..services.intents import detect_intents
@@ -15,8 +16,10 @@ router = APIRouter()
 
 
 @router.get("/api/actions/pending")
-async def pending(session=Depends(api_user)):
-    return {"actions": await actions_service.pending()}
+async def pending(limit: PageLimit = 20, cursor: PageCursor = None, session=Depends(api_user)):
+    """Titles and states only: load ``/api/actions/{id}`` to show (or edit) one of them."""
+    page = await actions_service.pending(limit, cursor)
+    return {"actions": page.items, "next_cursor": page.next_cursor}
 
 
 @router.get("/api/actions/{action_id}")

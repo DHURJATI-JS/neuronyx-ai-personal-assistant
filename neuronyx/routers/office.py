@@ -5,11 +5,12 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from ..core import jobs as jobs_core
+from ..core.paging import DEFAULT_PAGE, PageCursor, PageLimit
 from ..core.paths import workspace
 from ..core.text import first_line
 from ..core.versions import VersionError, read_version, restore_version
@@ -66,11 +67,11 @@ async def office_app_file(app: str, file_id: int, request: Request, session=Depe
 
 # --------------------------------------------------------------------- api
 @router.get("/api/office/recent")
-async def recent(kind: Literal["docx", "xlsx", "pptx", "csv", "all", "image"] = "all", limit: int = Query(30, ge=1, le=200), session=Depends(api_user)):
-    if kind == "image":  # pictures for the design dialog's "attach image"
-        return {"files": await recent_files(("image",), limit)}
+async def recent(kind: Literal["docx", "xlsx", "pptx", "csv", "all", "image"] = "all", limit: PageLimit = DEFAULT_PAGE,
+                 cursor: PageCursor = None, session=Depends(api_user)):
+    """``image``: the pictures for the design dialog's "attach image"."""
     kinds = ("docx", "xlsx", "pptx", "csv") if kind == "all" else (("xlsx", "csv") if kind == "xlsx" else (kind,))
-    return {"files": await recent_files(kinds, limit)}
+    return await recent_files(kinds, limit, cursor)
 
 
 @router.get("/api/office/themes")
@@ -95,8 +96,9 @@ async def office_file(file_id: int, session=Depends(api_user)):
         raise _http(exc) from exc
     except Exception as exc:  # corrupt document
         raise HTTPException(422, f"could not open the document: {exc}") from exc
+    newest = await office_jobs.versions_for(record.id)  # older ones: /versions?cursor=
     return {"file": file_json(record), "app": office_jobs.APP_FOR_KIND.get(record.kind), "preview": _with_picture_url(record, preview),
-            "versions": await office_jobs.versions_for(record.id)}
+            "versions": newest["versions"], "versions_next_cursor": newest["next_cursor"]}
 
 
 class AppearanceIn(BaseModel):
@@ -145,12 +147,12 @@ async def background(file_id: int, session=Depends(api_user)):
 
 
 @router.get("/api/office/files/{file_id}/versions")
-async def versions(file_id: int, session=Depends(api_user)):
+async def versions(file_id: int, limit: PageLimit = DEFAULT_PAGE, cursor: PageCursor = None, session=Depends(api_user)):
     try:
         await get_record(file_id)
     except WorkspaceError as exc:
         raise _http(exc) from exc
-    return {"versions": await office_jobs.versions_for(file_id)}
+    return await office_jobs.versions_for(file_id, limit, cursor)
 
 
 def _attachment(name: str) -> str:

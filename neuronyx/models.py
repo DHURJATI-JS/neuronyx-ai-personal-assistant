@@ -100,6 +100,8 @@ class Conversation(Base):
         back_populates="conversation", lazy="raise", cascade="all, delete-orphan", passive_deletes=True
     )
 
+    __table_args__ = (Index("ix_conversations_page", "pinned", "last_message_at", "id"),)
+
 
 class Message(Base):
     __tablename__ = "messages"
@@ -115,16 +117,17 @@ class Message(Base):
     job_id: Mapped[str | None] = mapped_column(String(32))
     meta: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
-    embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBED_DIM), nullable=True)
+    embedding: Mapped[list[float] | None] = deferred(mapped_column(Vector(EMBED_DIM), nullable=True))
     embedded_at: Mapped[datetime | None] = mapped_column()
-    tsv: Mapped[Any] = mapped_column(
+    tsv: Mapped[Any] = deferred(mapped_column(
         TSVECTOR, Computed("to_tsvector('english', coalesce(content, ''))", persisted=True)
-    )
+    ))
 
     conversation: Mapped[Conversation] = relationship(back_populates="messages", lazy="raise")
 
     __table_args__ = (
         Index("ix_messages_conv_created", "conversation_id", "created_at"),
+        Index("ix_messages_conv_id", "conversation_id", "id"),  # history pages + per-conversation counts
         Index("ix_messages_tsv", "tsv", postgresql_using="gin"),
         Index(
             "ix_messages_embedding",
@@ -151,9 +154,9 @@ class MemoryFact(Base):
     used_count: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     expires_at: Mapped[datetime | None] = mapped_column()
-    embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBED_DIM), nullable=True)
+    embedding: Mapped[list[float] | None] = deferred(mapped_column(Vector(EMBED_DIM), nullable=True))
 
-    __table_args__ = (Index("ix_memory_topic_created", "topic", "created_at"),)
+    __table_args__ = (Index("ix_memory_topic_created", "topic", "created_at"), Index("ix_memory_page", "created_at", "id"))
 
 
 # ------------------------------------------------------------------- api keys
@@ -192,7 +195,7 @@ class Job(Base):
     finished_at: Mapped[datetime | None] = mapped_column()
     heartbeat_at: Mapped[datetime | None] = mapped_column()
 
-    __table_args__ = (Index("ix_jobs_status_created", "status", "created_at"),)
+    __table_args__ = (Index("ix_jobs_status_created", "status", "created_at"), Index("ix_jobs_page", "created_at", "id"))
 
 
 class Notification(Base):
@@ -205,6 +208,8 @@ class Notification(Base):
     link: Mapped[str] = mapped_column(String(300), default="")
     read: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    __table_args__ = (Index("ix_notifications_unread", "id", postgresql_where=text("NOT read")),)
 
 
 # -------------------------------------------------------------------- actions
@@ -258,7 +263,9 @@ class Note(Base):
     pinned: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
-    embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBED_DIM), nullable=True)
+    embedding: Mapped[list[float] | None] = deferred(mapped_column(Vector(EMBED_DIM), nullable=True))
+
+    __table_args__ = (Index("ix_notes_page", "pinned", "updated_at", "id"),)
 
 
 class Reminder(Base):
@@ -269,6 +276,8 @@ class Reminder(Base):
     remind_at: Mapped[datetime] = mapped_column(index=True)
     delivered: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    __table_args__ = (Index("ix_reminders_page", "delivered", "remind_at", "id"),)
 
 
 class Plan(Base):
@@ -282,6 +291,8 @@ class Plan(Base):
     status: Mapped[str] = mapped_column(String(16), default="queued")
     job_id: Mapped[str | None] = mapped_column(String(32))
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+    __table_args__ = (Index("ix_plans_page", "created_at", "id"),)
 
 
 # ---------------------------------------------------------------------- mail
@@ -308,6 +319,7 @@ class Email(Base):
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
 
     __table_args__ = (
+        Index("ix_emails_page", "folder", text("coalesce(received_at, sent_at, updated_at, created_at)"), "id"),
         UniqueConstraint("folder", "imap_uid", name="uq_emails_folder_uid"),
         Index("ix_emails_folder_created", "folder", "created_at"),
     )
@@ -336,9 +348,9 @@ class MediaItem(Base):
     play_count: Mapped[int] = mapped_column(Integer, default=0)
     last_played_at: Mapped[datetime | None] = mapped_column()
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
-    embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBED_DIM), nullable=True)
+    embedding: Mapped[list[float] | None] = deferred(mapped_column(Vector(EMBED_DIM), nullable=True))
 
-    __table_args__ = (Index("ix_media_kind_created", "kind", "created_at"),)
+    __table_args__ = (Index("ix_media_kind_created", "kind", "created_at"), Index("ix_media_page", "created_at", "id"))
 
 
 # ----------------------------------------------------------------- workspace
@@ -362,6 +374,8 @@ class WorkspaceFile(Base):
     versions: Mapped[list["FileVersion"]] = relationship(
         back_populates="file", lazy="raise", cascade="all, delete-orphan", passive_deletes=True
     )
+
+    __table_args__ = (Index("ix_workspace_files_recent", "kind", "updated_at", "id"),)
 
 
 class FileVersion(Base):
@@ -395,6 +409,8 @@ class RecycleItem(Base):
     meta: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     deleted_at: Mapped[datetime] = mapped_column(default=utcnow)
 
+    __table_args__ = (Index("ix_recycle_page", "deleted_at", "id"),)
+
 
 class ScanReport(Base):
     __tablename__ = "scan_reports"
@@ -406,6 +422,8 @@ class ScanReport(Base):
     verdict: Mapped[str] = mapped_column(String(16))  # clean | suspicious | infected | error
     detail: Mapped[str] = mapped_column(Text, default="")
     scanned_at: Mapped[datetime] = mapped_column(default=utcnow, index=True)
+
+    __table_args__ = (Index("ix_scan_reports_quarantine", "scanned_at", "id", postgresql_where=text("starts_with(target, 'quarantine/')")),)
 
 
 class AuditLog(Base):
@@ -432,6 +450,8 @@ class BrowserVisit(Base):
     first_visit: Mapped[datetime] = mapped_column(default=utcnow)
     last_visit: Mapped[datetime] = mapped_column(default=utcnow, index=True)
 
+    __table_args__ = (Index("ix_browser_visits_page", "last_visit", "id"),)
+
 
 class Bookmark(Base):
     """Built-in browser bookmarks. folder "" is the bookmarks bar; folders are one level deep."""
@@ -441,11 +461,13 @@ class Bookmark(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     url: Mapped[str] = mapped_column(String(2048), unique=True)
     title: Mapped[str] = mapped_column(String(300), default="")
-    folder: Mapped[str] = mapped_column(String(80), default="", index=True)
+    folder: Mapped[str] = mapped_column(String(80), default="")
     summary: Mapped[str] = mapped_column(Text, default="")
     position: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (Index("ix_browser_bookmarks_page", "folder", "position", "created_at", "id"),)
 
 
 class BrowserDownload(Base):
@@ -468,6 +490,8 @@ class BrowserDownload(Base):
     job_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(default=utcnow, index=True)
     updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (Index("ix_browser_downloads_page", "created_at", "id"),)
 
 
 class ReadingItem(Base):

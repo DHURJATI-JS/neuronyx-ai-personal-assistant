@@ -1,14 +1,21 @@
 """Password vault storage. Zero-knowledge by design: the browser derives an AES-GCM key from the master password
 (PBKDF2-SHA256, never sent here) and only ever uploads ciphertext. This module can validate shapes and sizes,
 nothing more - it cannot decrypt, and nothing else in NEURONYX (the AI, memory, search, exports, logs) reads
-these tables (a policy test enforces that only this module and its router import the vault models)."""
+these tables (a policy test enforces that only this module and its router import the vault models). It cannot search
+either, so the browser needs every entry: it gets them page by page and refuses to open an incomplete vault."""
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update as sql_update
+from sqlalchemy.exc import StatementError
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..core.paging import MAX_PAGE, Page, fetch_page
 from ..db import session_scope
 from ..models import VaultEntry, VaultMeta
 
@@ -17,6 +24,7 @@ MIN_ITERATIONS = 300_000
 MAX_ITERATIONS = 5_000_000
 MAX_ENTRY_CT = 64 * 1024  # base64 characters of one encrypted entry
 MAX_ENTRIES = 5000
+REKEY_BATCH = 500
 CHECK_CT_MAX = 256
 
 
@@ -49,12 +57,43 @@ def _entry_json(entry: VaultEntry) -> dict[str, Any]:
     return {"id": entry.id, "iv": entry.iv, "ct": entry.ct, "updated_at": entry.updated_at.isoformat() if entry.updated_at else None}
 
 
-async def snapshot() -> dict[str, Any]:
-    """Everything the browser needs to unlock and list the vault (ciphertext only). Two queries."""
-    async with session_scope() as db:
+@asynccontextmanager
+async def _session() -> AsyncIterator[AsyncSession]:
+    """session_scope() for the vault: a database error, which ends up in the log, must not quote the values it was given."""
+    try:
+        async with session_scope() as db:
+            yield db
+    except StatementError as exc:
+        exc.hide_parameters = True
+        raise
+
+
+async def _one_snapshot(db: AsyncSession) -> None:
+    """The settings and the entries of one answer belong together, even while a re-key is being committed."""
+    await db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+
+
+async def _page(db: AsyncSession, meta: VaultMeta, limit: int, cursor: str | None = None) -> Page:
+    # the tag makes a cursor from before a re-key (or a reset) invalid: nobody loads a vault half old, half new
+    return await fetch_page(db, select(VaultEntry), [VaultEntry.id.asc()], limit=limit, cursor=cursor, tag=meta.updated_at.isoformat())
+
+
+async def snapshot(limit: int = MAX_PAGE) -> dict[str, Any]:
+    """What the browser needs to unlock the vault (ciphertext only): its settings and the first page. Two queries."""
+    async with _session() as db:
+        await _one_snapshot(db)
         meta = await db.get(VaultMeta, 1)
-        entries = (await db.execute(select(VaultEntry).order_by(VaultEntry.id))).scalars().all() if meta else []
-    return {"configured": meta is not None, "meta": _meta_json(meta), "entries": [_entry_json(e) for e in entries]}
+        page = await _page(db, meta, limit) if meta else Page([], None)
+    return {"configured": meta is not None, "meta": _meta_json(meta), "entries": [_entry_json(e) for e in page.items],
+            "next_cursor": page.next_cursor}
+
+
+async def entries(limit: int = MAX_PAGE, cursor: str | None = None) -> dict[str, Any]:
+    """The next page of entries, by id. Two queries."""
+    async with _session() as db:
+        await _one_snapshot(db)
+        page = await _page(db, await _require_vault(db), limit, cursor)
+    return {"entries": [_entry_json(e) for e in page.items], "next_cursor": page.next_cursor}
 
 
 def _meta_fields(data: dict[str, Any]) -> dict[str, Any]:
@@ -68,24 +107,36 @@ def _meta_fields(data: dict[str, Any]) -> dict[str, Any]:
 
 async def setup(data: dict[str, Any]) -> dict[str, Any]:
     fields = _meta_fields(data)
-    async with session_scope() as db:
+    async with _session() as db:
         if await db.get(VaultMeta, 1) is not None:
             raise VaultError("the vault already exists - unlock it, or reset it first", 409)
         db.add(VaultMeta(id=1, kdf="pbkdf2-sha256", **fields))
     return await snapshot()
 
 
-async def _require_vault(db) -> VaultMeta:
+async def _require_vault(db: AsyncSession) -> VaultMeta:
     meta = await db.get(VaultMeta, 1)
     if meta is None:
         raise VaultError("create the vault first", 409)
     return meta
 
 
-async def add(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    cleaned = [(iv_of(item.get("iv")), b64(item.get("ct"), name="ct", min_len=16)) for item in entries]
-    async with session_scope() as db:
-        await _require_vault(db)
+async def _vault_of(db: AsyncSession, key_id: str, *, lock: bool = False) -> VaultMeta:
+    """The vault, if ``key_id`` (the public salt) is the one in force. A tab or device that was still unlocked when the
+    master password changed elsewhere would store ciphertext under the OLD key, which nobody could ever open again.
+    The row stays locked until the write is committed, so a re-key cannot slip in between."""
+    meta = await db.get(VaultMeta, 1, with_for_update=True if lock else {"read": True})
+    if meta is None:
+        raise VaultError("create the vault first", 409)
+    if key_id != meta.salt:
+        raise VaultError("the master password was changed in another tab or device - unlock the vault again", 412)
+    return meta
+
+
+async def add(items: list[dict[str, Any]], key_id: str) -> list[dict[str, Any]]:
+    cleaned = [(iv_of(item.get("iv")), b64(item.get("ct"), name="ct", min_len=16)) for item in items]
+    async with _session() as db:
+        await _vault_of(db, key_id)
         count = (await db.execute(select(func.count(VaultEntry.id)))).scalar_one()
         if count + len(cleaned) > MAX_ENTRIES:
             raise VaultError(f"the vault holds at most {MAX_ENTRIES} entries", 413)
@@ -95,9 +146,10 @@ async def add(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return [_entry_json(row) for row in rows]
 
 
-async def update(entry_id: int, item: dict[str, Any]) -> dict[str, Any]:
+async def update(entry_id: int, item: dict[str, Any], key_id: str) -> dict[str, Any]:
     iv, ct = iv_of(item.get("iv")), b64(item.get("ct"), name="ct", min_len=16)
-    async with session_scope() as db:
+    async with _session() as db:
+        await _vault_of(db, key_id)
         entry = await db.get(VaultEntry, entry_id)
         if entry is None:
             raise VaultError("entry not found", 404)
@@ -107,14 +159,15 @@ async def update(entry_id: int, item: dict[str, Any]) -> dict[str, Any]:
 
 
 async def remove(entry_id: int) -> None:
-    async with session_scope() as db:
+    async with _session() as db:
         result = await db.execute(delete(VaultEntry).where(VaultEntry.id == entry_id))
         if not result.rowcount:
             raise VaultError("entry not found", 404)
 
 
-async def rekey(data: dict[str, Any]) -> dict[str, Any]:
-    """New master password: every entry re-encrypted in the browser, swapped in ONE transaction (all or nothing)."""
+async def rekey(data: dict[str, Any], key_id: str) -> dict[str, Any]:
+    """New master password: every entry re-encrypted in the browser, swapped in ONE transaction (all or nothing).
+    Only the ids are read to check that none is missing; the new ciphertext is written in batches."""
     fields = _meta_fields(data)
     items = data.get("entries")
     if not isinstance(items, list):
@@ -125,19 +178,21 @@ async def rekey(data: dict[str, Any]) -> dict[str, Any]:
         if isinstance(entry_id, bool) or not isinstance(entry_id, int):
             raise VaultError("every entry needs its id")
         cleaned[entry_id] = (iv_of(item.get("iv")), b64(item.get("ct"), name="ct", min_len=16))
-    async with session_scope() as db:
-        meta = await _require_vault(db)
-        rows = (await db.execute(select(VaultEntry))).scalars().all()
-        if {row.id for row in rows} != set(cleaned):
+    async with _session() as db:
+        meta = await _vault_of(db, key_id, lock=True)  # one re-key at a time
+        if set((await db.execute(select(VaultEntry.id))).scalars()) != set(cleaned):
             raise VaultError("re-encrypt every entry (the vault changed - reload and try again)", 409)
-        for row in rows:
-            row.iv, row.ct = cleaned[row.id]
+        now = datetime.now(UTC)
+        rows = [{"id": entry_id, "iv": iv, "ct": ct, "updated_at": now} for entry_id, (iv, ct) in sorted(cleaned.items())]
+        for start in range(0, len(rows), REKEY_BATCH):
+            await db.execute(sql_update(VaultEntry), rows[start:start + REKEY_BATCH])
         for key, value in fields.items():
             setattr(meta, key, value)
-    return await snapshot()
+        await db.flush()
+        return {"configured": True, "meta": _meta_json(meta), "rekeyed": len(rows)}
 
 
 async def reset() -> None:
-    async with session_scope() as db:
+    async with _session() as db:
         await db.execute(delete(VaultEntry))
         await db.execute(delete(VaultMeta))

@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections import namedtuple
+from typing import Literal
 
 import anyio
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from ..core import jobs as jobs_core
+from ..core.paging import DEFAULT_PAGE, MAX_PAGE, PageCursor, PageLimit, fetch_page
 from ..db import session_scope
 from ..models import Job
 from ..redisx import get_redis
@@ -27,13 +30,26 @@ RETRYABLE = frozenset({
 })
 
 
+JobFilter = Literal["", "active", "queued", "running", "succeeded", "failed", "cancelled"]
+# What the list shows: never the payload, of the result only its link, and the start of the error.
+# GET /api/jobs/{id} has the whole result and error.
+ERROR_SHOWN = 500
+LIST_COLUMNS = (
+    Job.id, Job.kind, Job.title, Job.status, Job.progress, Job.progress_note, Job.attempts,
+    func.left(Job.error, ERROR_SHOWN).label("error"), Job.result["link"].astext.label("result"),
+    Job.created_at, Job.started_at, Job.finished_at,
+)
+ListRow = namedtuple("ListRow", [column.key for column in LIST_COLUMNS])
+
+
 def _retryable(kind: str, status: str) -> bool:
     return kind in RETRYABLE and status in ("failed", "cancelled")
 
 
-def job_json(job: Job) -> dict:
-    data = jobs_core.serialize_job(job)
-    data["retryable"] = _retryable(job.kind, job.status)
+def job_json(row: ListRow) -> dict:
+    data = jobs_core.serialize_job(row)
+    data["result"] = {"link": row.result} if row.result else None
+    data["retryable"] = _retryable(row.kind, row.status)
     return data
 
 
@@ -43,15 +59,24 @@ async def jobs_page(request: Request, session=Depends(page_user)):
 
 
 @router.get("/api/jobs")
-async def list_jobs(status: str | None = None, limit: int = Query(60, ge=1, le=300), session=Depends(api_user)):
-    stmt = select(Job).order_by(Job.created_at.desc()).limit(limit)
+async def list_jobs(
+    status: JobFilter = "",
+    ids: str = Query(default="", max_length=MAX_PAGE * 33),
+    limit: PageLimit = DEFAULT_PAGE,
+    cursor: PageCursor = None,
+    session=Depends(api_user),
+):
+    """Newest first. ``ids`` (comma separated) asks for just these tasks: how the page follows the running ones it shows."""
+    stmt = select(*LIST_COLUMNS)
     if status == "active":
         stmt = stmt.where(Job.status.in_(("queued", "running")))
     elif status:
         stmt = stmt.where(Job.status == status)
+    if ids:
+        stmt = stmt.where(Job.id.in_([job_id for job_id in ids.split(",") if job_id.isalnum()]))
     async with session_scope() as db:
-        rows = (await db.execute(stmt)).scalars().all()
-    return {"jobs": [job_json(job) for job in rows]}
+        page = await fetch_page(db, stmt, [Job.created_at.desc(), Job.id.desc()], limit=limit, cursor=cursor)
+    return {"jobs": [job_json(ListRow._make(row)) for row in page.items], "next_cursor": page.next_cursor}
 
 
 @router.get("/api/jobs/{job_id}")

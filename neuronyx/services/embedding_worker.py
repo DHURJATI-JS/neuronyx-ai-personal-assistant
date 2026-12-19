@@ -61,12 +61,13 @@ async def embed_pending_batch() -> int:
     async with session_scope() as db:
         notes = (
             await db.execute(
-                select(Note.id, Note.title, Note.body).where(Note.embedding.is_(None)).limit(BATCH).with_for_update(skip_locked=True)
+                select(Note.id, Note.title, Note.body, Note.updated_at).where(Note.embedding.is_(None)).limit(BATCH).with_for_update(skip_locked=True)
             )
         ).all()
         if notes:
             vectors = await embedder.embed([f"{row[1]}\n{row[2]}" for row in notes], kind="doc")
-            await db.execute(update(Note), [{"id": row[0], "embedding": vec} for row, vec in zip(notes, vectors)])
+            # hand updated_at back: indexing is not an edit, and the column's onupdate would move old notes to the top
+            await db.execute(update(Note), [{"id": row[0], "embedding": vec, "updated_at": row[3]} for row, vec in zip(notes, vectors)])
             total += len(notes)
     async with session_scope() as db:
         media = (

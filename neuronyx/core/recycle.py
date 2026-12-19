@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import shutil
 import uuid
@@ -12,9 +13,13 @@ from typing import Any
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..db import session_scope
 from ..models import MediaItem, RecycleItem, WorkspaceFile
 from .paths import get_paths, workspace
 from .text import safe_filename
+
+log = logging.getLogger("neuronyx.recycle")
+PURGE_BATCH = 200
 
 
 class RecycleError(RuntimeError):
@@ -132,29 +137,64 @@ async def restore(db: AsyncSession, item_id: int) -> str:
     return restored
 
 
+def _erase_files(names: list[str]) -> set[str]:
+    """Remove these from the bin folder. Returns the ones that could not be removed (a file some program holds open)."""
+    stuck = set()
+    for name in names:
+        path = _bin_path(name)
+        try:
+            if path.is_dir():
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                path.unlink(missing_ok=True)
+        except OSError as exc:
+            log.warning("cannot delete %s from the recycle bin: %s", name, exc)
+            stuck.add(name)
+    return stuck
+
+
+async def _purge(db: AsyncSession, items: list[RecycleItem]) -> int:
+    """The files first, then every row that belongs to them in at most four statements, however many items there are."""
+    stuck = await asyncio.to_thread(_erase_files, [item.stored_name for item in items])
+    items = [item for item in items if item.stored_name not in stuck]
+    files = [item.meta["file_id"] for item in items if item.kind == "workspace" and item.meta.get("file_id")]
+    folders = [item.stored_name for item in items if item.kind == "workspace" and item.meta.get("folder")]
+    media = [item.meta["media_id"] for item in items if item.kind == "media" and item.meta.get("media_id")]
+    doomed = []
+    if files:
+        doomed.append(delete(WorkspaceFile).where(WorkspaceFile.id.in_(files), WorkspaceFile.trashed.is_(True)))
+    if folders:  # their files are kept as ~trash/<stored name>/...
+        doomed.append(delete(WorkspaceFile).where(func.starts_with(WorkspaceFile.rel_path, "~trash/"), WorkspaceFile.trashed.is_(True),
+                                                  func.split_part(WorkspaceFile.rel_path, "/", 2).in_(folders)))
+    if media:
+        doomed.append(delete(MediaItem).where(MediaItem.id.in_(media), MediaItem.trashed.is_(True)))
+    for stmt in doomed:
+        await db.execute(stmt.execution_options(synchronize_session=False))
+    if not items:
+        return 0
+    gone = delete(RecycleItem).where(RecycleItem.id.in_([item.id for item in items])).execution_options(synchronize_session=False)
+    return (await db.execute(gone)).rowcount
+
+
 async def purge(db: AsyncSession, item_id: int) -> None:
     """Permanent deletion - exposed only to the signed-in user's explicit action."""
     item = await db.get(RecycleItem, item_id)
     if item is None:
         raise RecycleError("item not found")
-    stored = _bin_path(item.stored_name)
-    if stored.is_dir():
-        await asyncio.to_thread(shutil.rmtree, stored, True)
-    elif stored.exists():
-        await asyncio.to_thread(stored.unlink)
-    if item.kind == "workspace" and item.meta.get("file_id"):
-        record = await db.get(WorkspaceFile, item.meta["file_id"])
-        if record is not None and record.trashed:
-            await db.delete(record)
-    if item.kind == "workspace" and item.meta.get("folder"):
-        await db.execute(
-            delete(WorkspaceFile)
-            .where(func.starts_with(WorkspaceFile.rel_path, f"~trash/{item.stored_name}/"), WorkspaceFile.trashed.is_(True))
-            .execution_options(synchronize_session=False)
-        )
-    if item.kind == "media" and item.meta.get("media_id"):
-        media = await db.get(MediaItem, item.meta["media_id"])
-        if media is not None and media.trashed:
-            await db.delete(media)
-    await db.delete(item)
-    await db.flush()
+    if not await _purge(db, [item]):
+        raise RecycleError("the file is in use by another program - close it and try again")
+
+
+async def empty_bin() -> int:
+    """Permanently delete everything that is in the bin now (not what lands there meanwhile), one batch per transaction."""
+    removed = last = 0
+    async with session_scope() as db:
+        newest = await db.scalar(select(func.max(RecycleItem.id))) or 0
+    while True:
+        async with session_scope() as db:
+            batch = select(RecycleItem).where(RecycleItem.id > last, RecycleItem.id <= newest).order_by(RecycleItem.id).limit(PURGE_BATCH)
+            items = list((await db.execute(batch)).scalars())
+            if not items:
+                return removed
+            last = items[-1].id
+            removed += await _purge(db, items)

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from ..core.paging import DEFAULT_PAGE, PageCursor, PageLimit
 from ..security.auth import api_user, page_user
 from ..security.ratelimit import hit
 from ..services import planner as planner_service
@@ -24,8 +25,9 @@ async def planner_page(request: Request, plan: int | None = None, kind: str = "t
 
 @router.get("/api/plans")
 async def list_plans(kind: Literal["trip", "business", "code", "study", "event"] | None = None,
-                     limit: int = Query(100, ge=1, le=500), session=Depends(api_user)):
-    return {"plans": await planner_service.list_plans(kind, limit)}
+                     limit: PageLimit = DEFAULT_PAGE, cursor: PageCursor = None, session=Depends(api_user)):
+    page = await planner_service.list_plans(kind, limit, cursor)
+    return {"plans": page.items, "next_cursor": page.next_cursor}
 
 
 class PlanIn(BaseModel):

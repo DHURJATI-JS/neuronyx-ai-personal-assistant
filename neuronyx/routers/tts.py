@@ -80,13 +80,12 @@ async def speech_to_text(request: Request, language: str | None = None, session=
 async def speech_status(session=Depends(api_user)):
     settings = get_settings()
     engines = await tts_service.engines_status()
-    characters, active_id = await characters_service.list_characters()
     return {
         "tts": engines,
         "stt": await stt_service.health(),
         "stt_flavor": settings.stt_flavor,
         "default_voice": settings.kokoro_default_voice,
         "action_wait_s": settings.live_action_wait_s,
-        "active_character_id": active_id,
-        "characters": len(characters),
+        "active_character_id": await characters_service.active_character_id(),
+        "characters": await characters_service.count_characters(),
     }

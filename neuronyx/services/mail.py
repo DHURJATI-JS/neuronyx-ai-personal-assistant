@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import logging
+from collections import namedtuple
 from collections.abc import Callable
 from datetime import UTC, datetime
 from email import message_from_bytes
@@ -26,6 +27,7 @@ from sqlalchemy import func, or_, select
 
 from ..config import get_settings
 from ..core.jobs import JobContext, JobFatal, enqueue, handler
+from ..core.paging import DEFAULT_PAGE, Page, fetch_page
 from ..core.text import first_line, is_email_address, split_addresses, truncate_chars
 from ..db import session_scope
 from ..llm.base import AllProvidersFailed, ChatMessage
@@ -96,7 +98,7 @@ def sender_identity() -> tuple[str, str]:
     return (name or settings.user_display_name, addr)
 
 
-def serialize_email(item: Email, full: bool = True) -> dict[str, Any]:
+def serialize_email(item: "Email | ListRow", full: bool = True) -> dict[str, Any]:
     body = item.body_text or ""
     return {
         "id": item.id,
@@ -117,6 +119,42 @@ def serialize_email(item: Email, full: bool = True) -> dict[str, Any]:
         "created_at": item.created_at.isoformat() if item.created_at else None,
         "updated_at": item.updated_at.isoformat() if item.updated_at else None,
     }
+
+
+# What a row of the mail list needs. The database cuts the long columns: a newsletter body is easily 200 KB, and a
+# mailing list can put thousands of addresses in To:.
+SNIPPET_SOURCE = 600  # characters of the body; the snippet made from them is 160
+MAX_LIST_ADDRS = 4000  # the same cap a draft has
+LIST_COLUMNS = (
+    Email.id, Email.folder, Email.status, Email.message_id, Email.in_reply_to, Email.from_addr, Email.subject, Email.error,
+    Email.seen, Email.received_at, Email.sent_at, Email.created_at, Email.updated_at,
+    func.left(Email.to_addrs, MAX_LIST_ADDRS).label("to_addrs"), func.left(Email.cc_addrs, MAX_LIST_ADDRS).label("cc_addrs"),
+    func.left(Email.body_text, SNIPPET_SOURCE).label("body_text"),
+)
+ListRow = namedtuple("ListRow", [column.key for column in LIST_COLUMNS])
+LIST_ORDER = (func.coalesce(Email.received_at, Email.sent_at, Email.updated_at, Email.created_at).desc(), Email.id.desc())
+
+
+def _whole_addresses(value: str) -> str:
+    """Without the address the database cut in half (if it cut any)."""
+    return value.rpartition(",")[0] if len(value) >= MAX_LIST_ADDRS else value
+
+
+async def list_emails(folder: str, query: str = "", *, limit: int = DEFAULT_PAGE, cursor: str | None = None) -> Page:
+    """One page of a folder, newest first (index ix_emails_page). The search covers the whole folder, in SQL."""
+    stmt = select(*LIST_COLUMNS).where(Email.folder == folder)
+    query = query.replace("\x00", "").strip()
+    if query:
+        searched = (Email.subject, Email.from_addr, Email.to_addrs, Email.body_text)
+        stmt = stmt.where(or_(*(column.icontains(query, autoescape=True) for column in searched)))
+    async with session_scope() as db:
+        page = await fetch_page(db, stmt, LIST_ORDER, limit=limit, cursor=cursor)
+    rows = (ListRow._make(row) for row in page.items)
+    page.items = [
+        serialize_email(row._replace(to_addrs=_whole_addresses(row.to_addrs), cc_addrs=_whole_addresses(row.cc_addrs)), full=False)
+        for row in rows
+    ]
+    return page
 
 
 # --------------------------------------------------------------- HTML -> text

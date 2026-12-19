@@ -5,7 +5,9 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.orm import defer
 
+from ..core.paging import DEFAULT_PAGE, PageCursor, PageLimit, fetch_page
 from ..db import get_session, session_scope
 from ..models import ApiKey
 from ..security import apikeys
@@ -27,10 +29,11 @@ def key_json(record: ApiKey) -> dict:
 
 
 @router.get("/api/apikeys")
-async def list_keys(session=Depends(api_user)):
+async def list_keys(limit: PageLimit = DEFAULT_PAGE, cursor: PageCursor = None, session=Depends(api_user)):
+    stmt = select(ApiKey).options(defer(ApiKey.key_hash))
     async with session_scope() as db:
-        rows = (await db.execute(select(ApiKey).order_by(ApiKey.created_at.desc()).limit(200))).scalars().all()
-    return {"keys": [key_json(r) for r in rows]}
+        page = await fetch_page(db, stmt, [ApiKey.created_at.desc(), ApiKey.id.desc()], limit=limit, cursor=cursor)
+    return {"keys": [key_json(r) for r in page.items], "next_cursor": page.next_cursor}
 
 
 class KeyIn(BaseModel):

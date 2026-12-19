@@ -15,6 +15,7 @@ from typing import Any
 from sqlalchemy import select
 
 from ..core.jobs import JobContext, JobFatal, handler
+from ..core.paging import DEFAULT_PAGE, fetch_page
 from ..core.paths import get_paths, tmp_box, workspace
 from ..core.text import first_line, safe_filename, truncate_chars
 from ..core.versions import VersionError, save_document
@@ -76,16 +77,13 @@ async def preview_for(record: WorkspaceFile, data: bytes) -> dict[str, Any]:
     raise WorkspaceError(f"{record.kind} files are not office documents", 415)
 
 
-async def versions_for(file_id: int) -> list[dict[str, Any]]:
+async def versions_for(file_id: int, limit: int = DEFAULT_PAGE, cursor: str | None = None) -> dict[str, Any]:
+    """Newest first. Never the content: that is the whole document, once per version."""
+    columns = select(FileVersion.version_no, FileVersion.size, FileVersion.author, FileVersion.note, FileVersion.created_at, FileVersion.sha256)
     async with session_scope() as db:
-        rows = (
-            await db.execute(
-                select(FileVersion.version_no, FileVersion.size, FileVersion.author, FileVersion.note, FileVersion.created_at, FileVersion.sha256)
-                .where(FileVersion.file_id == file_id)
-                .order_by(FileVersion.version_no.desc())
-            )
-        ).all()
-    return [{"version": r[0], "size": r[1], "author": r[2], "note": r[3], "created_at": r[4].isoformat(), "sha256": r[5]} for r in rows]
+        page = await fetch_page(db, columns.where(FileVersion.file_id == file_id), [FileVersion.version_no.desc()], limit=limit, cursor=cursor)
+    versions = [{"version": r[0], "size": r[1], "author": r[2], "note": r[3], "created_at": r[4].isoformat(), "sha256": r[5]} for r in page.items]
+    return {"versions": versions, "next_cursor": page.next_cursor}
 
 
 # ----------------------------------------------------------------- building

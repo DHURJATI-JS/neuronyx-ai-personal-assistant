@@ -6,10 +6,11 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import delete, update
 
 from ..config import get_settings
 from ..core.jobs import enqueue
+from ..core.paging import DEFAULT_PAGE, PageCursor, PageLimit
 from ..db import session_scope
 from ..models import Email
 from ..security.auth import api_user, page_user
@@ -41,18 +42,13 @@ async def status(session=Depends(api_user)):
 @router.get("/api/mail")
 async def list_mail(
     folder: Literal["inbox", "draft", "sent", "trash"] = "inbox",
-    q: str | None = Query(default=None, max_length=200),
-    limit: int = Query(100, ge=1, le=500),
+    q: str = Query(default="", max_length=200),
+    limit: PageLimit = DEFAULT_PAGE,
+    cursor: PageCursor = None,
     session=Depends(api_user),
 ):
-    stmt = select(Email).where(Email.folder == folder)
-    if q:
-        pattern = f"%{q.strip()}%"
-        stmt = stmt.where(or_(Email.subject.ilike(pattern), Email.from_addr.ilike(pattern), Email.to_addrs.ilike(pattern), Email.body_text.ilike(pattern)))
-    order = func.coalesce(Email.received_at, Email.sent_at, Email.updated_at, Email.created_at)
-    async with session_scope() as db:
-        rows = (await db.execute(stmt.order_by(order.desc()).limit(limit))).scalars().all()
-    return {"folder": folder, "emails": [mail_service.serialize_email(row, full=False) for row in rows]}
+    page = await mail_service.list_emails(folder, q, limit=limit, cursor=cursor)
+    return {"folder": folder, "emails": page.items, "next_cursor": page.next_cursor}
 
 
 @router.get("/api/mail/{email_id}")

@@ -16,12 +16,14 @@ import logging
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import func, or_, select, update
+from sqlalchemy.orm import defer
 
 from ..config import get_settings
 from ..core import recycle
 from ..core.audio import AudioError, validate_voice_sample
 from ..core.jobs import JobContext, enqueue, handler
+from ..core.paging import DEFAULT_PAGE, fetch_page
 from ..core.paths import characters_box
 from ..core.scanner import scan_bytes
 from ..core.sniff import sniff
@@ -33,6 +35,7 @@ from .settings_store import get_setting, set_setting
 log = logging.getLogger("neuronyx.characters")
 
 PHOTO_MAX_SIDE = 768
+LIST_PERSONA_CHARS = 400  # a card shows four lines; the editor loads GET /api/characters/{id}
 ALLOWED_PHOTO_FORMATS = {"PNG", "JPEG", "WEBP", "GIF", "BMP"}
 
 
@@ -40,12 +43,12 @@ class CharacterError(ValueError):
     pass
 
 
-def character_json(c: Character) -> dict[str, Any]:
+def character_json(c: Character, persona: str | None = None) -> dict[str, Any]:
     version = int((c.updated_at or c.created_at or datetime.now(UTC)).timestamp())
     return {
         "id": c.id,
         "name": c.name,
-        "persona": c.persona,
+        "persona": c.persona if persona is None else persona,
         "greeting": c.greeting,
         "photo_url": f"/api/characters/{c.id}/photo?v={version}" if c.photo_file else None,
         "voice_url": f"/api/characters/{c.id}/voice?v={version}" if c.voice_file else None,
@@ -62,13 +65,27 @@ def character_json(c: Character) -> dict[str, Any]:
     }
 
 
-async def list_characters() -> tuple[list[dict[str, Any]], int | None]:
+async def active_character_id() -> int | None:
+    """The chosen companion, or the built-in one when none is chosen (or the chosen one no longer exists)."""
+    chosen = await get_setting("active_character_id")
+    wanted = int(chosen) if chosen is not None else 0
     async with session_scope() as db:
-        rows = (await db.execute(select(Character).order_by(Character.is_builtin.desc(), Character.created_at.asc()))).scalars().all()
-    active = await get_setting("active_character_id")
-    ids = {c.id for c in rows}
-    active_id = int(active) if active is not None and int(active) in ids else next((c.id for c in rows if c.is_builtin), None)
-    return [character_json(c) for c in rows], active_id
+        return await db.scalar(select(Character.id).where(or_(Character.id == wanted, Character.is_builtin.is_(True)))
+                               .order_by((Character.id == wanted).desc(), Character.id).limit(1))
+
+
+async def page_of_characters(limit: int = DEFAULT_PAGE, cursor: str | None = None) -> dict[str, Any]:
+    """The built-in one first, then in the order they were made."""
+    stmt = select(Character, func.left(Character.persona, LIST_PERSONA_CHARS)).options(defer(Character.persona, raiseload=True))
+    async with session_scope() as db:
+        page = await fetch_page(db, stmt, [Character.is_builtin.desc(), Character.created_at.asc(), Character.id.asc()], limit=limit, cursor=cursor)
+    return {"characters": [character_json(c, persona) for c, persona in page.items], "next_cursor": page.next_cursor,
+            "active_id": await active_character_id()}
+
+
+async def count_characters() -> int:
+    async with session_scope() as db:
+        return await db.scalar(select(func.count(Character.id))) or 0
 
 
 async def get_character(character_id: int) -> Character | None:

@@ -36,7 +36,7 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import quote
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import Select, case, delete, func, or_, select, update
 
 from ..config import get_settings
 from ..core import jobs as jobs_core
@@ -57,6 +57,8 @@ from .memory import hybrid_search
 from .settings_store import get_setting, set_setting
 
 MAX_CAT_BYTES = 64 * 1024
+PAGE_ROWS = 50  # rows a list command prints at a time; --page N prints the following ones
+PAGE_HELP = "Long lists come in pages: add --page 2 (3, 4, ...) to see the following rows."
 SHELL = "nyxsh 1.0"
 PRIORITY = {1: "!!!", 2: "!!", 3: "!"}
 LOGO = [
@@ -305,6 +307,44 @@ def _int(text: str, what: str = "id") -> int:
     return int(text)
 
 
+# ---------------------------------------------------------- list commands
+def _sub(ctx: Ctx) -> tuple[str, str]:
+    """(subcommand, what follows it). Nothing, or only a page number, means "ls"."""
+    sub, tail = split_first(ctx.rest)
+    if not sub or sub.partition("=")[0] == "--page":
+        return "ls", ctx.rest
+    return sub.lower(), tail
+
+
+def _take_page(words: list[str]) -> tuple[int, list[str]]:
+    """Take ``--page N`` / ``--page=N`` out of a command's words: (page number, the other words)."""
+    page, rest, left = 1, [], iter(words)
+    for word in left:
+        name, equals, value = word.partition("=")
+        if name != "--page":
+            rest.append(word)
+            continue
+        value = value if equals else next(left, "")
+        if not value.isdecimal() or len(value) > 6 or int(value) < 1:
+            raise UsageError("--page needs a number from 1 up, e.g. --page 2")
+        page = int(value)
+    return page, rest
+
+
+async def _rows(stmt: Select, page: int, size: int = PAGE_ROWS) -> tuple[list[Any], bool]:
+    """(rows of that page, are there more?). A typed page number needs OFFSET; one extra row answers "more?" without a COUNT."""
+    async with session_scope() as db:
+        rows = (await db.execute(stmt.offset((page - 1) * size).limit(size + 1))).all()
+    return list(rows[:size]), len(rows) > size
+
+
+def _listing(out: Out, columns: list[str], rows: list[list[Any]], empty: str, *, page: int, more: bool, again: str) -> None:
+    """One page as a table and, when there is more, the command that shows it (``again`` is the command that was typed)."""
+    out.table(columns, rows, empty=empty if page == 1 else f"nothing on page {page}: the list ends before it")
+    if more:
+        out.text(f"page {page} · there is more: {again} --page {page + 1}", "warn")
+
+
 # -------------------------------------------------------------- workspace
 def virtual_path(cwd: str, arg: str) -> str:
     """Resolve ``arg`` against ``cwd`` inside the workspace; ``.``/``..`` work but can never leave ``~``."""
@@ -543,20 +583,48 @@ async def cmd_search(ctx: Ctx, out: Out) -> None:
     out.link("open in /search →", f"/search?q={quote(query)}")
 
 
-@command("chars", "chars [ls] | chars use <name|id>", "companion characters (persona + voice)", "ai", subcommands=("ls", "use"))
-async def cmd_chars(ctx: Ctx, out: Out) -> None:
-    sub, tail = split_first(ctx.rest)
-    sub = sub.lower() or "ls"
+async def _find_character(wanted: str) -> Any:
+    """By id, by name or by an unambiguous start of the name. In SQL: it does not matter how many characters there are."""
+    named = Character.name.istartswith(wanted, autoescape=True)
+    rank = [(func.lower(Character.name) == func.lower(wanted), 1)]
+    if wanted.isdecimal() and len(wanted) < 10:
+        named = or_(named, Character.id == int(wanted))
+        rank.insert(0, (Character.id == int(wanted), 0))
+    best = case(*rank, else_=2)
     async with session_scope() as db:
-        characters = (await db.execute(select(Character).order_by(Character.is_builtin.desc(), Character.name))).scalars().all()
-    active = await get_setting("active_character_id")
+        found = (
+            await db.execute(
+                select(Character.id, Character.name, best.label("rank")).where(named)
+                .order_by(best, Character.is_builtin.desc(), Character.name, Character.id).limit(11)
+            )
+        ).all()
+    if not found:
+        raise UsageError(f"no character named '{wanted}' (see: chars ls)")
+    if found[0].rank == 2 and len(found) > 1:
+        raise UsageError(f"'{wanted}' matches {', '.join(c.name for c in found[:10])}{', …' if len(found) > 10 else ''}")
+    return found[0]
+
+
+@command("chars", "chars [ls [--page N]] | chars use <name|id>", "companion characters (persona + voice)", "ai",
+         subcommands=("ls", "use"), details=PAGE_HELP)
+async def cmd_chars(ctx: Ctx, out: Out) -> None:
+    sub, tail = _sub(ctx)
     if sub in ("ls", "list"):
-        out.table(
+        page, _ = _take_page(tail.split())
+        active = await get_setting("active_character_id")
+        characters, more = await _rows(
+            select(Character.id, Character.name, Character.voice_engine, Character.voice_file, Character.kokoro_voice,
+                   func.left(Character.persona, 200).label("persona"))
+            .order_by(Character.is_builtin.desc(), Character.name, Character.id),
+            page,
+        )
+        _listing(
+            out,
             ["id", "", "name", "voice", "persona"],
             [[c.id, "*" if c.id == active else "", c.name,
               "cloned" if c.voice_engine == "clone" and c.voice_file else f"kokoro:{c.kokoro_voice}",
               truncate_chars(" ".join(c.persona.split()), 60)] for c in characters],
-            empty="no characters yet",
+            "no characters yet", page=page, more=more, again="chars ls",
         )
         out.text("* = active. switch with: chars use <name>", "dim")
         return
@@ -565,41 +633,33 @@ async def cmd_chars(ctx: Ctx, out: Out) -> None:
     wanted = unquote(tail)
     if not wanted:
         raise UsageError("which character?")
-    match = None
-    if wanted.isdigit():
-        match = next((c for c in characters if c.id == int(wanted)), None)
-    if match is None:
-        exact = [c for c in characters if c.name.lower() == wanted.lower()]
-        prefix = [c for c in characters if c.name.lower().startswith(wanted.lower())]
-        match = exact[0] if exact else prefix[0] if len(prefix) == 1 else None
-        if match is None and len(prefix) > 1:
-            raise UsageError(f"'{wanted}' matches {', '.join(c.name for c in prefix)}")
-    if match is None:
-        raise UsageError(f"no character named '{wanted}' (see: chars ls)")
+    match = await _find_character(wanted)
     await set_setting("active_character_id", match.id)
     out.text(f"{match.name} is now your active companion.", "ok")
 
 
 # ============================================================ productivity
-@command("todo", "todo [ls [-a|--done]] | add [-p 1|2|3] <task> | done <id> | undo <id> | rm <id>",
-         "your to-do list", "productivity", subcommands=("ls", "add", "done", "undo", "rm"))
+@command("todo", "todo [ls [-a|--done] [--page N]] | add [-p 1|2|3] <task> | done <id> | undo <id> | rm <id>",
+         "your to-do list", "productivity", subcommands=("ls", "add", "done", "undo", "rm"), details=PAGE_HELP)
 async def cmd_todo(ctx: Ctx, out: Out) -> None:
-    sub, tail = split_first(ctx.rest)
-    sub_l = sub.lower() or "ls"
+    sub_l, tail = _sub(ctx)
     if sub_l in ("ls", "list"):
-        flags = set(tail.split())
-        show = "all" if flags & {"-a", "--all"} else "done" if "--done" in flags else "open"
-        stmt = select(Todo).order_by(Todo.done.asc(), Todo.priority.asc(), Todo.id.desc()).limit(200)
-        if show == "open":
-            stmt = stmt.where(Todo.done.is_(False))
-        elif show == "done":
+        page, flags = _take_page(tail.split())
+        stmt = select(Todo.id, Todo.priority, Todo.title, Todo.done, Todo.due_at, Todo.source)
+        again = "todo ls"
+        if "-a" in flags or "--all" in flags:
+            again += " -a"
+        elif "--done" in flags:
+            again += " --done"
             stmt = stmt.where(Todo.done.is_(True))
-        async with session_scope() as db:
-            todos = (await db.execute(stmt)).scalars().all()
-        out.table(
+        else:
+            stmt = stmt.where(Todo.done.is_(False))
+        todos, more = await _rows(stmt.order_by(Todo.done.asc(), Todo.priority.asc(), Todo.id.desc()), page)
+        _listing(
+            out,
             ["id", "pri", "task", "due", "from"],
             [[t.id, PRIORITY.get(t.priority, ""), ("✓ " if t.done else "") + t.title, _local(t.due_at, ctx.tz), t.source] for t in todos],
-            empty="nothing to do ✓" if show == "open" else "nothing here",
+            "nothing to do ✓" if again == "todo ls" else "nothing here", page=page, more=more, again=again,
         )
         return
     if sub_l in ("done", "undo", "rm", "del"):
@@ -641,16 +701,19 @@ async def cmd_todo(ctx: Ctx, out: Out) -> None:
     out.text(f"added #{todo_id} [{PRIORITY[priority]}] {title[:300]}", "ok")
 
 
-@command("note", "note [ls] | add <text>  (title :: body) | show <id>", "quick markdown notes", "productivity",
-         subcommands=("ls", "add", "show"))
+@command("note", "note [ls [--page N]] | add <text>  (title :: body) | show <id>", "quick markdown notes", "productivity",
+         subcommands=("ls", "add", "show"), details=PAGE_HELP)
 async def cmd_note(ctx: Ctx, out: Out) -> None:
-    sub, tail = split_first(ctx.rest)
-    sub_l = sub.lower() or "ls"
+    sub_l, tail = _sub(ctx)
     if sub_l in ("ls", "list"):
-        async with session_scope() as db:
-            notes = (await db.execute(select(Note).order_by(Note.pinned.desc(), Note.updated_at.desc()).limit(100))).scalars().all()
-        out.table(["id", "title", "updated", ""], [[n.id, n.title, _ago(n.updated_at), "pinned" if n.pinned else ""] for n in notes],
-                  empty="no notes yet - try: note add buy film for the camera")
+        page, _ = _take_page(tail.split())
+        notes, more = await _rows(
+            select(Note.id, Note.title, Note.updated_at, Note.pinned)
+            .order_by(Note.pinned.desc(), Note.updated_at.desc(), Note.id.desc()),
+            page,
+        )
+        _listing(out, ["id", "title", "updated", ""], [[n.id, n.title, _ago(n.updated_at), "pinned" if n.pinned else ""] for n in notes],
+                 "no notes yet - try: note add buy film for the camera", page=page, more=more, again="note ls")
         return
     if sub_l in ("show", "cat"):
         note_id = _int(tail)
@@ -679,17 +742,21 @@ async def cmd_note(ctx: Ctx, out: Out) -> None:
     out.text(f"saved note #{note_id}: {title}", "ok")
 
 
-@command("remind", "remind <what> <when> | remind ls | remind rm <id>", "reminders with natural-language time",
+@command("remind", "remind <what> <when> | remind ls [--page N] | remind rm <id>", "reminders with natural-language time",
          "productivity", subcommands=("ls", "rm"),
-         details="Times: in 10 minutes / in 2 hours / at 6pm / at 18:30 / tomorrow at 9am / tonight / next week.")
+         details="Times: in 10 minutes / in 2 hours / at 6pm / at 18:30 / tomorrow at 9am / tonight / next week. " + PAGE_HELP)
 async def cmd_remind(ctx: Ctx, out: Out) -> None:
-    sub, tail = split_first(ctx.rest)
-    sub_l = sub.lower()
-    if sub_l in ("ls", "list", ""):
-        async with session_scope() as db:
-            rows = (await db.execute(select(Reminder).order_by(Reminder.delivered.asc(), Reminder.remind_at.asc()).limit(100))).scalars().all()
-        out.table(["id", "when", "", "reminder"], [[r.id, _local(r.remind_at, ctx.tz), "sent" if r.delivered else _ago(r.remind_at), r.text] for r in rows],
-                  empty="no reminders")
+    sub_l, tail = _sub(ctx)
+    if sub_l in ("ls", "list"):
+        page, _ = _take_page(tail.split())
+        rows, more = await _rows(
+            select(Reminder.id, Reminder.remind_at, Reminder.delivered, Reminder.text)
+            .order_by(Reminder.delivered.asc(), Reminder.remind_at.asc(), Reminder.id.asc()),
+            page,
+        )
+        _listing(out, ["id", "when", "", "reminder"],
+                 [[r.id, _local(r.remind_at, ctx.tz), "sent" if r.delivered else _ago(r.remind_at), r.text] for r in rows],
+                 "no reminders", page=page, more=more, again="remind ls")
         return
     if sub_l in ("rm", "del") and tail.strip().lstrip("#").isdigit():
         reminder_id = _int(tail)
@@ -716,9 +783,10 @@ async def cmd_remind(ctx: Ctx, out: Out) -> None:
 
 
 # ================================================================= files
-@command("ls", "ls [-l] [path]", "list files in your workspace", "files", aliases=("dir", "ll"), files=True)
+@command("ls", "ls [-l] [--page N] [path]", "list files in your workspace", "files", aliases=("dir", "ll"), files=True, details=PAGE_HELP)
 async def cmd_ls(ctx: Ctx, out: Out) -> None:
-    paths = [arg for arg in ctx.args if not arg.startswith("-")]
+    page, args = _take_page(ctx.args)
+    paths = [arg for arg in args if not arg.startswith("-")]
     rel = virtual_path(ctx.cwd, paths[0] if paths else "")
     sandbox = workspace()
     target = sandbox.resolve(rel, allow_root=True)
@@ -730,7 +798,8 @@ async def cmd_ls(ctx: Ctx, out: Out) -> None:
         entries = await asyncio.to_thread(sandbox.list_dir, rel)
     except FileNotFoundError as exc:
         raise FileNotFoundError(f"cannot access '{display(rel)}': no such directory") from exc
-    file_rels = [entry.rel_path for entry in entries if not entry.is_dir]
+    shown = entries[(page - 1) * PAGE_ROWS:page * PAGE_ROWS]
+    file_rels = [entry.rel_path for entry in shown if not entry.is_dir]
     meta: dict[str, tuple[int, str]] = {}
     if file_rels:
         async with session_scope() as db:
@@ -742,10 +811,8 @@ async def cmd_ls(ctx: Ctx, out: Out) -> None:
             ).all()
         meta = {row[0]: (row[1], row[2]) for row in rows}
     table_rows = []
-    total = 0
-    for entry in entries:
+    for entry in shown:
         versions, scan = meta.get(entry.rel_path, (0, ""))
-        total += entry.size
         table_rows.append([
             "drwx" if entry.is_dir else "-rw-",
             "-" if entry.is_dir else _size(entry.size),
@@ -754,8 +821,10 @@ async def cmd_ls(ctx: Ctx, out: Out) -> None:
             scan,
             entry.name + ("/" if entry.is_dir else ""),
         ])
-    out.table(["mode", "size", "modified", "ver", "scan", "name"], table_rows, empty=f"{display(rel)} is empty - upload files in the Files app")
+    _listing(out, ["mode", "size", "modified", "ver", "scan", "name"], table_rows, f"{display(rel)} is empty - upload files in the Files app",
+             page=page, more=len(entries) > page * PAGE_ROWS, again=f"ls {shlex.quote(paths[0])}" if paths else "ls")
     dirs = sum(1 for entry in entries if entry.is_dir)
+    total = sum(entry.size for entry in entries)
     out.text(f"{display(rel)}: {dirs} dir(s), {len(entries) - dirs} file(s), {_size(total)}", "dim")
 
 
@@ -864,15 +933,19 @@ async def cmd_mkdir(ctx: Ctx, out: Out) -> None:
         out.text(f"created {display(rel)}/", "ok")
 
 
-@command("trash", "trash [ls]", "show the Recycle Bin", "files", subcommands=("ls",))
+@command("trash", "trash [ls] [--page N]", "show the Recycle Bin", "files", subcommands=("ls",), details=PAGE_HELP)
 async def cmd_trash(ctx: Ctx, out: Out) -> None:
-    if ctx.rest.strip().lower() not in ("", "ls", "list"):
+    page, words = _take_page(ctx.rest.lower().split())
+    if words not in ([], ["ls"], ["list"]):
         raise ChatFallback()
-    async with session_scope() as db:
-        items = (await db.execute(select(RecycleItem).order_by(RecycleItem.deleted_at.desc()).limit(100))).scalars().all()
-    out.table(["id", "kind", "original path", "size", "deleted"],
-              [[item.id, item.kind, item.original_path, _size(item.size), _ago(item.deleted_at)] for item in items],
-              empty="the recycle bin is empty")
+    items, more = await _rows(
+        select(RecycleItem.id, RecycleItem.kind, RecycleItem.original_path, RecycleItem.size, RecycleItem.deleted_at)
+        .order_by(RecycleItem.deleted_at.desc(), RecycleItem.id.desc()),
+        page,
+    )
+    _listing(out, ["id", "kind", "original path", "size", "deleted"],
+             [[item.id, item.kind, item.original_path, _size(item.size), _ago(item.deleted_at)] for item in items],
+             "the recycle bin is empty", page=page, more=more, again="trash ls")
     out.text("restore with: restore <id>. Permanent deletion is manual only: Files → Recycle Bin.", "dim")
     out.link("open the Recycle Bin →", "/files#recycle")
 
@@ -921,18 +994,23 @@ async def cmd_status(ctx: Ctx, out: Out) -> None:
     out.text(f"workers  {data['workers']['active']}/{data['workers']['count']} busy", "dim")
 
 
-@command("jobs", "jobs [ls] [-a]", "background tasks (they survive closed tabs)", "system", subcommands=("ls",))
+@command("jobs", "jobs [ls] [-a] [--page N]", "background tasks (they survive closed tabs)", "system", subcommands=("ls",),
+         details="Shows the newest 15 tasks, or 60 at a time with -a. " + PAGE_HELP)
 async def cmd_jobs(ctx: Ctx, out: Out) -> None:
-    words = ctx.rest.lower().split()
+    page, words = _take_page(ctx.rest.lower().split())
     if any(w not in ("ls", "list", "-a", "--all") for w in words):
         raise ChatFallback()
-    limit = 60 if any(w in ("-a", "--all") for w in words) else 15
-    async with session_scope() as db:
-        jobs = (await db.execute(select(Job).order_by(Job.created_at.desc()).limit(limit))).scalars().all()
-    out.table(
+    many = "-a" in words or "--all" in words
+    jobs, more = await _rows(
+        select(Job.id, Job.status, Job.progress, Job.attempts, Job.kind, Job.title, Job.created_at)
+        .order_by(Job.created_at.desc(), Job.id.desc()),
+        page, 60 if many else 15,
+    )
+    _listing(
+        out,
         ["pid", "state", "prog", "try", "kind", "task", "age"],
         [[j.id[:7], j.status, f"{j.progress}%", j.attempts, j.kind, truncate_chars(j.title, 46), _ago(j.created_at)] for j in jobs],
-        empty="no background tasks yet",
+        "no background tasks yet", page=page, more=more, again="jobs -a" if many else "jobs",
     )
     pool = state().pool
     if pool is not None:
@@ -982,18 +1060,21 @@ async def cmd_selftest(ctx: Ctx, out: Out) -> None:
     out.text(f"spawned {count} job(s) × {seconds:g}s on {workers} parallel workers:", "arch")
 
 
-@command("apikey", "apikey [ls] | new <name> | revoke <id>", "API keys for the OpenAI-compatible /v1 endpoint", "system",
-         subcommands=("ls", "new", "revoke"), aliases=("apikeys",))
+@command("apikey", "apikey [ls [--page N]] | new <name> | revoke <id>", "API keys for the OpenAI-compatible /v1 endpoint", "system",
+         subcommands=("ls", "new", "revoke"), aliases=("apikeys",), details=PAGE_HELP)
 async def cmd_apikey(ctx: Ctx, out: Out) -> None:
-    sub, tail = split_first(ctx.rest)
-    sub_l = sub.lower() or "ls"
+    sub_l, tail = _sub(ctx)
     if sub_l in ("ls", "list"):
-        async with session_scope() as db:
-            keys = (await db.execute(select(ApiKey).order_by(ApiKey.created_at.desc()).limit(100))).scalars().all()
-        out.table(["id", "name", "key", "requests", "last used", "status"],
-                  [[k.id[:8], k.name, k.prefix + "…", k.request_count, _ago(k.last_used_at),
-                    "revoked" if k.revoked_at else "active"] for k in keys],
-                  empty="no API keys yet - create one: apikey new my-laptop")
+        page, _ = _take_page(tail.split())
+        keys, more = await _rows(
+            select(ApiKey.id, ApiKey.name, ApiKey.prefix, ApiKey.request_count, ApiKey.last_used_at, ApiKey.revoked_at)
+            .order_by(ApiKey.created_at.desc(), ApiKey.id.desc()),
+            page,
+        )
+        _listing(out, ["id", "name", "key", "requests", "last used", "status"],
+                 [[k.id[:8], k.name, k.prefix + "…", k.request_count, _ago(k.last_used_at),
+                   "revoked" if k.revoked_at else "active"] for k in keys],
+                 "no API keys yet - create one: apikey new my-laptop", page=page, more=more, again="apikey ls")
         return
     if sub_l in ("new", "create"):
         name = unquote(tail)
@@ -1019,7 +1100,7 @@ async def cmd_apikey(ctx: Ctx, out: Out) -> None:
                 raise UsageError("that key is already revoked")
         out.text(f"revoked {matches[0][0][:8]} ({matches[0][1]})", "ok")
         return
-    raise UsageError(f"unknown subcommand '{sub}'")
+    raise UsageError(f"unknown subcommand '{sub_l}'")
 
 
 @command("neofetch", "neofetch", "system info with style", "system", noargs=True, aliases=("fastfetch",))
@@ -1102,6 +1183,7 @@ async def cmd_help(ctx: Ctx, out: Out) -> None:
             out.text(f":: {GROUP_TITLES[group]}", "violet")
             out.table(["command", "what it does"], rows)
     out.text("keys: Tab completes · ↑/↓ history · Ctrl+C stops an answer · Ctrl+L clears · mic button dictates", "dim")
+    out.text("long lists (ls, trash, jobs, todo ls, note ls, remind ls, apikey ls, chars ls) come in pages: add --page 2", "dim")
 
 
 # =================================================================== fun
@@ -1194,9 +1276,10 @@ async def complete(line: str, cwd: str = "") -> dict[str, Any]:
         if subs:
             return {"token": token, "candidates": subs}
     if cmd.name == "chars" and arg_index == 2 and typed[1].lower() == "use":
+        named = Character.name.istartswith(token, autoescape=True)
         async with session_scope() as db:
-            names = (await db.execute(select(Character.name).order_by(Character.name))).scalars().all()
-        return {"token": token, "candidates": [n for n in names if n.lower().startswith(token.lower())]}
+            names = (await db.execute(select(Character.name).where(named).order_by(Character.name, Character.id).limit(80))).scalars().all()
+        return {"token": token, "candidates": list(names)}
     if cmd.files and not token.startswith("-"):
         return {"token": token, "candidates": await _file_candidates(cwd, token)}
     return {"token": token, "candidates": []}

@@ -21,6 +21,7 @@ from sqlalchemy import delete, select, update
 
 from ..config import get_settings
 from ..core.jobs import JobCancelled, JobContext, JobFatal, cancel as cancel_job, enqueue, handler
+from ..core.paging import DEFAULT_PAGE, fetch_page
 from ..core.paths import get_paths, workspace
 from ..core.sniff import extension, sniff
 from ..core.text import safe_filename
@@ -35,6 +36,7 @@ KINDS = ("file", "page", "html")
 ACTIVE = ("queued", "downloading", "scanning")
 RETRYABLE = ("failed", "cancelled")
 MAX_ROWS = 500
+ORDER = (BrowserDownload.created_at.desc(), BrowserDownload.id.desc())
 MB = 1024 * 1024
 EXTENSIONS = {
     "pdf": "pdf", "png": "png", "jpeg": "jpg", "gif": "gif", "webp": "webp", "bmp": "bmp", "wav": "wav", "avi": "avi",
@@ -114,7 +116,7 @@ async def start(url: str, kind: str = "file", filename: str = "") -> dict[str, A
                               status="queued", job_id=job_id)
         db.add(row)
         await db.flush()
-        older = select(BrowserDownload.id).order_by(BrowserDownload.created_at.desc(), BrowserDownload.id.desc()).offset(MAX_ROWS)
+        older = select(BrowserDownload.id).order_by(*ORDER).offset(MAX_ROWS)
         await db.execute(delete(BrowserDownload).where(BrowserDownload.id.in_(older), BrowserDownload.status.not_in(ACTIVE)))
         data = download_json(row)
     host = urlsplit(url).hostname or url
@@ -141,10 +143,18 @@ async def adopt_engine_download(url: str, filename: str, staged: str) -> dict[st
     return data
 
 
-async def list_downloads(limit: int = 200) -> list[dict[str, Any]]:
+async def list_downloads(*, active: bool = False, limit: int = DEFAULT_PAGE, cursor: str | None = None) -> dict[str, Any]:
+    """One page, newest first. ``active``: only those still running (all that the browser page polls)."""
+    stmt = select(BrowserDownload)
+    if active:
+        stmt = stmt.where(BrowserDownload.status.in_(ACTIVE))
     async with session_scope() as db:
-        rows = (await db.execute(select(BrowserDownload).order_by(BrowserDownload.created_at.desc(), BrowserDownload.id.desc()).limit(limit))).scalars().all()
-    return [download_json(r) for r in rows]
+        page = await fetch_page(db, stmt, ORDER, limit=limit, cursor=cursor)
+    return {"downloads": [download_json(r) for r in page.items], "next_cursor": page.next_cursor}
+
+
+async def get_download(download_id: int) -> dict[str, Any]:
+    return download_json(await _row(download_id))
 
 
 async def _row(download_id: int) -> BrowserDownload:
@@ -187,8 +197,7 @@ async def remove(download_id: int) -> None:
 
 async def clear_finished() -> int:
     async with session_scope() as db:
-        result = await db.execute(delete(BrowserDownload).where(BrowserDownload.status.not_in(ACTIVE)).returning(BrowserDownload.id))
-        return len(result.scalars().all())
+        return (await db.execute(delete(BrowserDownload).where(BrowserDownload.status.not_in(ACTIVE)))).rowcount
 
 
 # ----------------------------------------------------------------------- job

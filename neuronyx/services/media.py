@@ -24,8 +24,10 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import func, literal, select, update
+from sqlalchemy.orm import defer
 
 from ..config import get_settings
+from ..core.paging import DEFAULT_PAGE, fetch_page
 from ..core.paths import get_paths
 from ..core.recycle import recycle, restore
 from ..core.scanner import scan_path
@@ -41,6 +43,8 @@ from .intents import GENRES, MOODS, VIDEO_NOUNS
 log = logging.getLogger("neuronyx.media")
 
 UPLOAD_TTL = 3 * 3600
+LIST_DESCRIPTION_CHARS = 300  # a card shows two lines of it; GET /api/media/{id} has the whole text
+MAX_CATEGORIES, MAX_MOODS = 100, 60  # the biggest ones; the search box still finds a rare category
 PRESET_MOODS = ["calm", "happy", "energetic", "sad", "focus", "romantic", "dark", "epic", "nostalgic", "party",
                 "dreamy", "funny", "chill", "uplifting", "intense"]
 MOOD_GROUPS: dict[str, set[str]] = {
@@ -107,7 +111,7 @@ def media_path(item: MediaItem) -> Path:
     return get_paths().media / item.file_name
 
 
-def serialize(item: MediaItem) -> dict[str, Any]:
+def serialize(item: MediaItem, description: str | None = None) -> dict[str, Any]:
     return {
         "id": item.id,
         "kind": item.kind,
@@ -116,7 +120,7 @@ def serialize(item: MediaItem) -> dict[str, Any]:
         "category": item.category,
         "moods": list(item.moods or []),
         "tags": list(item.tags or []),
-        "description": item.description,
+        "description": item.description if description is None else description,
         "mime": item.mime,
         "size": item.size,
         "duration_s": item.duration_s,
@@ -258,9 +262,13 @@ async def finish_upload(upload_id: str, chunks) -> dict[str, Any]:
 
 
 # ----------------------------------------------------------------- library
-async def list_media(kind: str | None = None, category: str | None = None, mood: str | None = None,
-                     q: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
-    stmt = select(MediaItem).where(MediaItem.trashed.is_(False)).order_by(MediaItem.created_at.desc()).limit(limit)
+async def list_media(kind: str | None = None, category: str | None = None, mood: str | None = None, q: str | None = None,
+                     limit: int = DEFAULT_PAGE, cursor: str | None = None) -> dict[str, Any]:
+    stmt = (
+        select(MediaItem, func.left(MediaItem.description, LIST_DESCRIPTION_CHARS))
+        .options(defer(MediaItem.description, raiseload=True))
+        .where(MediaItem.trashed.is_(False))
+    )
     if kind in ("audio", "video"):
         stmt = stmt.where(MediaItem.kind == kind)
     if category:
@@ -274,8 +282,8 @@ async def list_media(kind: str | None = None, category: str | None = None, mood:
             | MediaItem.category.ilike(pattern)
         )
     async with session_scope() as db:
-        rows = (await db.execute(stmt)).scalars().all()
-    return [serialize(item) for item in rows]
+        page = await fetch_page(db, stmt, [MediaItem.created_at.desc(), MediaItem.id.desc()], limit=limit, cursor=cursor)
+    return {"items": [serialize(item, description) for item, description in page.items], "next_cursor": page.next_cursor}
 
 
 async def facets(kind: str | None = None) -> dict[str, Any]:
@@ -285,14 +293,15 @@ async def facets(kind: str | None = None) -> dict[str, Any]:
     async with session_scope() as db:
         categories = (
             await db.execute(
-                select(MediaItem.category, func.count(MediaItem.id)).where(*base).group_by(MediaItem.category)
-                .order_by(func.count(MediaItem.id).desc())
+                select(MediaItem.category, func.count(MediaItem.id)).where(*base, MediaItem.category != "").group_by(MediaItem.category)
+                .order_by(func.count(MediaItem.id).desc(), MediaItem.category).limit(MAX_CATEGORIES)
             )
         ).all()
         mood_col = func.unnest(MediaItem.moods).label("mood")
         moods_sub = select(mood_col).where(*base).subquery()
         moods = (
-            await db.execute(select(moods_sub.c.mood, func.count()).group_by(moods_sub.c.mood).order_by(func.count().desc()))
+            await db.execute(select(moods_sub.c.mood, func.count()).group_by(moods_sub.c.mood)
+                             .order_by(func.count().desc(), moods_sub.c.mood).limit(MAX_MOODS))
         ).all()
     return {
         "categories": [{"name": name, "count": count} for name, count in categories if name],

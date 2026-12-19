@@ -4,17 +4,19 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 
 import aiofiles
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import load_only
 
 from ..core import jobs as jobs_core
+from ..core.paging import DEFAULT_PAGE, PageCursor, PageLimit
 from ..db import session_scope
 from ..models import Action, Character, Conversation, Message
 from ..security.auth import api_user, page_user
@@ -44,8 +46,15 @@ async def chat_conversation_page(conversation_id: int, request: Request, session
 
 
 @router.get("/api/conversations")
-async def conversations(mode: str | None = None, limit: int = Query(100, ge=1, le=500), session=Depends(api_user)):
-    return {"conversations": await chat_service.list_conversations(limit=limit, mode=mode)}
+async def conversations(
+    mode: str | None = Query(None, max_length=16),
+    q: str = Query("", max_length=200),
+    limit: PageLimit = DEFAULT_PAGE,
+    cursor: PageCursor = None,
+    session=Depends(api_user),
+):
+    page = await chat_service.list_conversations(limit, mode, query=q, cursor=cursor)
+    return {"conversations": page.items, "next_cursor": page.next_cursor}
 
 
 class ConversationIn(BaseModel):
@@ -93,13 +102,32 @@ async def delete_conversation(conversation_id: int, session=Depends(api_user)):
     return {"ok": True}
 
 
+def _action_chip(action: Action) -> dict[str, Any]:
+    """What the button under a message shows. The proposal itself (a whole document, a mail) is read when it is opened:
+    GET /api/actions/{id}."""
+    spec = actions_service.REGISTRY.get(action.kind)
+    return {
+        "id": action.id,
+        "kind": action.kind,
+        "status": action.status,
+        "title": action.title,
+        "job_id": action.job_id,
+        "label": spec.label if spec else action.kind,
+        "icon": spec.icon if spec else "sparkling",
+        "app": spec.app if spec else "",
+    }
+
+
 @router.get("/api/conversations/{conversation_id}/messages")
 async def messages(
     conversation_id: int,
     before: int | None = None,
-    limit: int = Query(80, ge=1, le=300),
+    limit: PageLimit = DEFAULT_PAGE,
+    cursor: PageCursor = None,
     session=Depends(api_user),
 ):
+    """The newest messages, oldest of them first; ``next_cursor`` loads the ones before them."""
+    actions: dict[str, dict] = {}
     async with session_scope() as db:
         row = (
             await db.execute(
@@ -111,13 +139,12 @@ async def messages(
         if row is None:
             raise HTTPException(404, "conversation not found")
         conversation, character = row
-    items = await chat_service.history(conversation_id, limit=limit, before_id=before)
-    action_ids = [aid for m in items for aid in (m.meta or {}).get("actions", [])]
-    actions: dict[str, dict] = {}
-    if action_ids:
-        async with session_scope() as db:
-            for action in (await db.execute(select(Action).where(Action.id.in_(action_ids)))).scalars():
-                actions[action.id] = actions_service.serialize(action)
+        page = await chat_service.message_page(db, conversation_id, limit=limit, cursor=cursor, before_id=before)
+        action_ids = [aid for m in page.items for aid in (m.meta or {}).get("actions", [])]
+        if action_ids:
+            chips = select(Action).options(load_only(Action.kind, Action.status, Action.title, Action.job_id))
+            for action in (await db.execute(chips.where(Action.id.in_(action_ids)))).scalars():
+                actions[action.id] = _action_chip(action)
     return {
         "conversation": {
             "id": conversation.id,
@@ -131,7 +158,8 @@ async def messages(
                 "accent": character.accent,
             } if character else None,
         },
-        "messages": [chat_service.serialize_message(m) for m in items],
+        "messages": [chat_service.serialize_message(m) for m in page.items],
+        "next_cursor": page.next_cursor,
         "actions": actions,
     }
 
@@ -272,7 +300,7 @@ EXPORT_TYPES = {
     "txt": ("text/plain; charset=utf-8", "txt"),
     "json": ("application/json", "json"),
 }
-EXPORT_LIMIT = 20000
+EXPORT_BATCH = 200  # messages per query
 EXPORT_DISCLAIMER = "AI output may be inaccurate. Provided \"AS IS\", without warranty of any kind and without liability. Exported from NEURONYX."
 
 
@@ -320,11 +348,10 @@ def _pictures(message: Message) -> list[dict]:
     return [p for p in ((message.meta or {}).get("images") or []) if isinstance(p, dict)]
 
 
-def render_export(conversation: Conversation, character: Character | None, items: list[Message], fmt: str) -> str:
-    assistant_name = character.name if character else "NYX"
+def _export_head(conversation: Conversation, character: Character | None, total: int, fmt: str) -> str:
     exported = datetime.now(UTC)
     if fmt == "json":
-        payload = {
+        head = {
             "app": "NEURONYX",
             "exported_at": exported.isoformat(),
             "conversation": {
@@ -336,50 +363,77 @@ def render_export(conversation: Conversation, character: Character | None, items
                 "created_at": _utc(conversation.created_at).isoformat() if conversation.created_at else None,
                 "last_message_at": _utc(conversation.last_message_at).isoformat() if conversation.last_message_at else None,
             },
-            "messages": [
-                {
-                    "id": m.id,
-                    "role": m.role,
-                    "speaker": _speaker(m, assistant_name),
-                    "content": m.content or "",
-                    "status": m.status,
-                    "provider": m.provider,
-                    "model": m.model,
-                    "route": m.route,
-                    "created_at": _utc(m.created_at).isoformat() if m.created_at else None,
-                    "images": [{"name": p.get("name"), "workspace_path": p.get("rel_path")} for p in _pictures(m)],
-                }
-                for m in items
-            ],
-            "disclaimer": EXPORT_DISCLAIMER,
         }
-        return json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
-    header = [f"session #{conversation.id}", f"mode: {conversation.mode}"]
+        return json.dumps(head, ensure_ascii=False, indent=2).removesuffix("\n}") + ',\n  "messages": ['  # _export_tail closes it
+    facts = [f"session #{conversation.id}", f"mode: {conversation.mode}"]
     if character:
-        header.append(f"character: {character.name}")
-    if fmt == "md":
-        lines = [f"# {conversation.title}", "", f"- exported: {_stamp(exported)}", f"- {' · '.join(header)}",
-                 f"- messages: {len(items)}", "", "---", ""]
-        for m in items:
-            pictures = [f"![{p.get('name', 'picture')}]({p.get('rel_path', '')})" for p in _pictures(m)]
-            body = (m.content or "").rstrip() or ("" if pictures else "_(empty)_")
-            lines += [f"### {_speaker(m, assistant_name)} · {' · '.join(_details(m))}", "", *pictures, *([body] if body else []), ""]
-        lines += ["---", "", f"_{EXPORT_DISCLAIMER}_", ""]
-        return "\n".join(lines)
+        facts.append(f"character: {character.name}")
     title = conversation.title
-    lines = [title, "=" * max(3, min(len(title), 80)), f"exported: {_stamp(exported)}", " | ".join(header),
-             f"messages: {len(items)}", ""]
-    for m in items:
+    if fmt == "md":
+        lines = [f"# {title}", "", f"- exported: {_stamp(exported)}", f"- {' · '.join(facts)}", f"- messages: {total}", "", "---", ""]
+    else:
+        lines = [title, "=" * max(3, min(len(title), 80)), f"exported: {_stamp(exported)}", " | ".join(facts), f"messages: {total}", ""]
+    return "\n".join(lines) + "\n"
+
+
+def _export_message(m: Message, speaker: str, fmt: str) -> str:
+    if fmt == "json":
+        item = {
+            "id": m.id,
+            "role": m.role,
+            "speaker": speaker,
+            "content": m.content or "",
+            "status": m.status,
+            "provider": m.provider,
+            "model": m.model,
+            "route": m.route,
+            "created_at": _utc(m.created_at).isoformat() if m.created_at else None,
+            "images": [{"name": p.get("name"), "workspace_path": p.get("rel_path")} for p in _pictures(m)],
+        }
+        return "\n" + json.dumps(item, ensure_ascii=False, indent=2)
+    if fmt == "md":
+        pictures = [f"![{p.get('name', 'picture')}]({p.get('rel_path', '')})" for p in _pictures(m)]
+        lines = [f"### {speaker} · {' · '.join(_details(m))}", ""]
+    else:
         pictures = [f"[picture: workspace/{p.get('rel_path', '')}]" for p in _pictures(m)]
-        body = (m.content or "").rstrip() or ("" if pictures else "(empty)")
-        lines += [f"[{' | '.join(_details(m))}] {_speaker(m, assistant_name)}:", *pictures, *([body] if body else []), ""]
-    lines += ["-" * 40, EXPORT_DISCLAIMER, ""]
-    return "\n".join(lines)
+        lines = [f"[{' | '.join(_details(m))}] {speaker}:"]
+    body = (m.content or "").rstrip() or ("" if pictures else "_(empty)_" if fmt == "md" else "(empty)")
+    return "\n".join([*lines, *pictures, *([body] if body else []), ""]) + "\n"
+
+
+def _export_tail(fmt: str) -> str:
+    if fmt == "json":
+        return f'\n  ],\n  "disclaimer": {json.dumps(EXPORT_DISCLAIMER, ensure_ascii=False)}\n}}\n'
+    return f"---\n\n_{EXPORT_DISCLAIMER}_\n" if fmt == "md" else f"{'-' * 40}\n{EXPORT_DISCLAIMER}\n"
+
+
+async def _all_messages(conversation_id: int, last_id: int) -> AsyncIterator[list[Message]]:
+    """Every message up to ``last_id``, oldest first. Each batch is a short query of its own, so a slow download
+    neither holds a database connection nor the whole conversation in memory."""
+    after = 0
+    while after < last_id:
+        async with session_scope() as db:
+            batch = list(
+                (
+                    await db.execute(
+                        select(Message)
+                        .options(load_only(Message.id, Message.role, Message.content, Message.status, Message.provider,
+                                           Message.model, Message.route, Message.created_at, Message.meta))
+                        .where(Message.conversation_id == conversation_id, Message.id > after, Message.id <= last_id)
+                        .order_by(Message.id)
+                        .limit(EXPORT_BATCH)
+                    )
+                ).scalars()
+            )
+        if not batch:
+            return
+        yield batch
+        after = batch[-1].id
 
 
 @router.get("/api/conversations/{conversation_id}/export")
 async def export_conversation(conversation_id: int, format: Literal["md", "txt", "json"] = "md", session=Depends(api_user)):  # noqa: A002 - query name
-    """Download a whole conversation. Two queries however long it is: the conversation (+ character), then its messages."""
+    """Download a whole conversation, however long: it is read and sent in batches. Messages written meanwhile are left out."""
     async with session_scope() as db:
         row = (
             await db.execute(
@@ -391,22 +445,26 @@ async def export_conversation(conversation_id: int, format: Literal["md", "txt",
         if row is None:
             raise HTTPException(404, "conversation not found")
         conversation, character = row
-        items = list(
-            (
-                await db.execute(
-                    select(Message)
-                    .options(load_only(Message.id, Message.role, Message.content, Message.status, Message.provider,
-                                       Message.model, Message.route, Message.created_at, Message.meta))
-                    .where(Message.conversation_id == conversation_id)
-                    .order_by(Message.id)
-                    .limit(EXPORT_LIMIT)
-                )
-            ).scalars()
-        )
+        total, last_id = (
+            await db.execute(select(func.count(Message.id), func.max(Message.id)).where(Message.conversation_id == conversation_id))
+        ).one()
+    assistant_name = character.name if character else "NYX"
+
+    async def content() -> AsyncIterator[str]:
+        yield _export_head(conversation, character, total, format)
+        comma = ""
+        async for batch in _all_messages(conversation_id, last_id or 0):
+            parts = [_export_message(m, _speaker(m, assistant_name), format) for m in batch]
+            if format == "json":
+                yield comma + ",".join(parts).replace("\n", "\n    ")  # line breaks inside a JSON string are escaped: this only indents
+                comma = ","
+            else:
+                yield "".join(parts)
+        yield _export_tail(format)
+
     media_type, ext = EXPORT_TYPES[format]
-    body = render_export(conversation, character, items, format)
     name = export_filename(conversation.title or "chat", conversation.id, ext)
-    return Response(body, media_type=media_type, headers={
+    return StreamingResponse(content(), media_type=media_type, headers={
         "content-disposition": f'attachment; filename="{name}"',
         "cache-control": "no-store",
     })

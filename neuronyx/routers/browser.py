@@ -4,7 +4,6 @@ history (never from private tabs), bookmarks (Netscape HTML export / import), do
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -13,6 +12,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from ..core import jobs as jobs_core
+from ..core.paging import DEFAULT_PAGE, MAX_PAGE, PageCursor, PageLimit
 from ..security.auth import api_user, page_user
 from ..security.ratelimit import hit
 from ..services import browser as browser_service
@@ -133,9 +133,9 @@ async def ask(body: AskIn, session=Depends(api_user)):
 
 # ------------------------------------------------------------------- history
 @router.get("/api/browser/history")
-async def history(q: str = Query("", max_length=200), limit: int = Query(300, ge=1, le=1000),
-                  before: datetime | None = None, session=Depends(api_user)):
-    return {"visits": await library.list_history(q, limit, before)}
+async def history(q: str = Query("", max_length=200), limit: PageLimit = DEFAULT_PAGE, cursor: PageCursor = None,
+                  session=Depends(api_user)):
+    return await library.list_history(q, limit=limit, cursor=cursor)
 
 
 class VisitIn(BaseModel):
@@ -181,8 +181,28 @@ async def suggest(q: str = Query("", max_length=200), session=Depends(api_user))
 
 # ----------------------------------------------------------------- bookmarks
 @router.get("/api/browser/bookmarks")
-async def bookmarks(session=Depends(api_user)):
-    return {"bookmarks": await library.list_bookmarks()}
+async def bookmarks(q: str = Query("", max_length=200), folder: str | None = Query(None, max_length=80),
+                    limit: PageLimit = DEFAULT_PAGE, cursor: PageCursor = None, session=Depends(api_user)):
+    """``folder=`` (empty) is the bookmarks bar; without it: every folder."""
+    return await library.list_bookmarks(q, folder, limit=limit, cursor=cursor)
+
+
+@router.get("/api/browser/bookmarks/folders")
+async def bookmark_folders(limit: PageLimit = MAX_PAGE, cursor: PageCursor = None, session=Depends(api_user)):
+    return await library.list_folders(limit=limit, cursor=cursor)
+
+
+class LookupIn(BaseModel):
+    url: str = Field(min_length=8, max_length=2048)
+
+
+@router.post("/api/browser/bookmarks/lookup")
+async def find_bookmark(body: LookupIn, session=Depends(api_user)):
+    """Is this address bookmarked? A POST, so the address of a private tab never ends up in an access log."""
+    try:
+        return {"bookmark": await library.find_bookmark(body.url)}
+    except library.LibraryError as exc:
+        raise _http(exc) from exc
 
 
 class BookmarkIn(BaseModel):
@@ -225,8 +245,7 @@ async def remove_bookmark(bookmark_id: int, session=Depends(api_user)):
 
 @router.get("/api/browser/bookmarks/export")
 async def export_bookmarks(session=Depends(api_user)):
-    body = library.export_html(await library.list_bookmarks())
-    return Response(body, media_type="text/html; charset=utf-8", headers={
+    return Response(await library.export_html(), media_type="text/html; charset=utf-8", headers={
         "content-disposition": 'attachment; filename="neuronyx-bookmarks.html"', "cache-control": "no-store"})
 
 
@@ -260,8 +279,16 @@ async def start_download(body: DownloadIn, session=Depends(api_user)):
 
 
 @router.get("/api/browser/downloads")
-async def list_downloads(limit: int = Query(200, ge=1, le=500), session=Depends(api_user)):
-    return {"downloads": await downloads.list_downloads(limit)}
+async def list_downloads(active: bool = False, limit: PageLimit = DEFAULT_PAGE, cursor: PageCursor = None, session=Depends(api_user)):
+    return await downloads.list_downloads(active=active, limit=limit, cursor=cursor)
+
+
+@router.get("/api/browser/downloads/{download_id}")
+async def get_download(download_id: int, session=Depends(api_user)):
+    try:
+        return await downloads.get_download(download_id)
+    except library.LibraryError as exc:
+        raise _http(exc) from exc
 
 
 @router.post("/api/browser/downloads/clear")
@@ -305,9 +332,9 @@ class ReadingIn(BaseModel):
 
 @router.get("/api/browser/reading-list")
 async def reading_list(q: str = Query("", max_length=200), view: Literal["unread", "read", "all"] = "all",
-                       sort: Literal["newest", "shortest"] = "newest", limit: int = Query(500, ge=1, le=1000),
+                       sort: Literal["newest", "shortest"] = "newest", limit: PageLimit = DEFAULT_PAGE, cursor: PageCursor = None,
                        session=Depends(api_user)):
-    return await reading.list_items(q, view, sort, limit)
+    return await reading.list_items(q, view, sort, limit=limit, cursor=cursor)
 
 
 @router.get("/api/browser/reading-list/count")

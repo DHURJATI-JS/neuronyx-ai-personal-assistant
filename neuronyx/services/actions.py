@@ -20,8 +20,10 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select, update
+from sqlalchemy.orm import defer
 
 from ..core.jobs import JobContext, enqueue, handler
+from ..core.paging import Page, fetch_page
 from ..db import session_scope
 from ..models import Action, Note, Reminder, Todo, new_id
 from .intents import Intent
@@ -64,17 +66,21 @@ def register(spec: ActionSpec) -> None:
     REGISTRY[spec.kind] = spec
 
 
+HEAVY = (Action.request_text, Action.params, Action.preview, Action.result)  # a preview holds a whole document or every sheet row
+
+
 def serialize(action: Action) -> dict[str, Any]:
+    return {**_row(action), **{column.key: getattr(action, column.key) for column in HEAVY}}
+
+
+def _row(action: Action) -> dict[str, Any]:
+    """Everything but the HEAVY columns: what a list shows."""
     spec = REGISTRY.get(action.kind)
     return {
         "id": action.id,
         "kind": action.kind,
         "status": action.status,
         "title": action.title,
-        "request_text": action.request_text,
-        "params": action.params,
-        "preview": action.preview,
-        "result": action.result,
         "error": action.error,
         "job_id": action.job_id,
         "source": action.source,
@@ -220,14 +226,12 @@ async def decline(action_id: str) -> dict[str, Any]:
     return payload
 
 
-async def pending(limit: int = 20) -> list[dict[str, Any]]:
+async def pending(limit: int = 20, cursor: str | None = None) -> Page:
+    """Waiting for a decision, newest first."""
+    stmt = select(Action).where(Action.status.in_(("preparing", "proposed"))).options(*(defer(column, raiseload=True) for column in HEAVY))
     async with session_scope() as db:
-        rows = (
-            await db.execute(
-                select(Action).where(Action.status.in_(("preparing", "proposed"))).order_by(Action.created_at.desc()).limit(limit)
-            )
-        ).scalars().all()
-        return [serialize(row) for row in rows]
+        page = await fetch_page(db, stmt, [Action.created_at.desc(), Action.id.desc()], limit=limit, cursor=cursor)
+    return Page([_row(action) for action in page.items], page.next_cursor)
 
 
 # ------------------------------------------------------------- simple kinds

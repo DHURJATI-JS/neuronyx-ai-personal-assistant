@@ -14,16 +14,19 @@ import asyncio
 import json
 import logging
 import os
+import stat
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import Select, func, literal_column, select, update
+from sqlalchemy.orm import defer
 
 from ..config import get_settings
 from ..core import recycle as recycle_core
+from ..core.paging import DEFAULT_PAGE, fetch_page, list_page
 from ..core.paths import get_paths, workspace
 from ..core.sandbox import SandboxViolation, sha256_file
 from ..core.scanner import BLOCKED_EXTENSIONS, scan_path
@@ -38,6 +41,8 @@ log = logging.getLogger("neuronyx.workspace")
 
 AI_ACCESSIBLE = ("clean", "released")
 TEXT_PREVIEW_BYTES = 256 * 1024
+LIST_NOTE_CHARS = 300  # a scan note is a tooltip in a list, not a report
+MAX_FINDINGS = 60  # kept per report: a zip can hold thousands of blocked files, and a cut report is unreadable JSON
 IMAGE_KINDS = {"png": "image/png", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp", "bmp": "image/bmp"}
 
 
@@ -68,7 +73,7 @@ def validator_for(kind: str):
     return {"docx": word.validate_docx, "xlsx": excel.validate_xlsx, "pptx": ppt.validate_pptx, "csv": excel.validate_csv}.get(kind)
 
 
-def file_json(record: WorkspaceFile) -> dict[str, Any]:
+def file_json(record: WorkspaceFile, scan_note: str | None = None) -> dict[str, Any]:
     return {
         "id": record.id,
         "rel_path": record.rel_path,
@@ -79,12 +84,17 @@ def file_json(record: WorkspaceFile) -> dict[str, Any]:
         "size": record.size,
         "origin": record.origin,
         "scan_status": record.scan_status,
-        "scan_detail": record.scan_detail,
+        "scan_detail": record.scan_detail if scan_note is None else scan_note,
         "versions": record.current_version,
         "ai_access": record.scan_status in AI_ACCESSIBLE,
         "created_at": record.created_at.isoformat() if record.created_at else None,
         "updated_at": record.updated_at.isoformat() if record.updated_at else None,
     }
+
+
+def _select_files() -> Select:
+    """(file, shortened scan note) for lists: ``file_json(*row)``."""
+    return select(WorkspaceFile, func.left(WorkspaceFile.scan_detail, LIST_NOTE_CHARS)).options(defer(WorkspaceFile.scan_detail, raiseload=True))
 
 
 async def _report(target: str, sha: str, engine: str, verdict: str, detail: dict[str, Any]) -> int:
@@ -102,6 +112,8 @@ def _quarantine_path(stored: str) -> Path:
 async def _quarantine(source: Path, name: str, *, sha: str, engine: str, verdict: str, findings: list[str], intended: str, releasable: bool) -> int:
     stored = f"{uuid.uuid4().hex[:12]}__{name}"
     size = source.stat().st_size
+    if len(findings) > MAX_FINDINGS:
+        findings = [*findings[:MAX_FINDINGS], f"... and {len(findings) - MAX_FINDINGS} more"]
     await asyncio.to_thread(os.replace, source, _quarantine_path(stored))
     return await _report(f"quarantine/{stored}", sha, engine, verdict,
                          {"findings": findings, "intended": intended, "name": name, "releasable": releasable, "size": size})
@@ -201,49 +213,61 @@ def breadcrumbs(rel: str) -> list[dict[str, str]]:
     return crumbs
 
 
-async def list_folder(rel: str = "") -> dict[str, Any]:
+def _hidden(entry: os.DirEntry) -> bool:
+    """Dot files, and links / junctions (never followed, see core/sandbox.py)."""
+    if entry.name.startswith(".") or entry.is_symlink() or entry.is_junction():
+        return True
+    return os.name == "nt" and bool(entry.stat(follow_symlinks=False).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _names(folder: Path) -> list[tuple[bool, str, str]]:
+    """Everything in a folder as (is a file, lower-case name, name): folders first, and that tuple is the paging key."""
+    with os.scandir(folder) as entries:
+        return sorted((not entry.is_dir(follow_symlinks=False), entry.name.lower(), entry.name) for entry in entries if not _hidden(entry))
+
+
+def _read_folder(folder: Path, prefix: str, limit: int, cursor: str | None) -> tuple[list[dict[str, Any]], str | None]:
+    """One page of a folder. The names are read every time (10 ms for 3,000 files), size and date only for the page."""
+    page = list_page(_names(folder), lambda key: key, limit=limit, cursor=cursor, tag="files")
+    items = []
+    for is_file, _, name in page.items:
+        try:
+            info = (folder / name).stat()
+        except FileNotFoundError:  # deleted a moment ago
+            continue
+        items.append({"name": name, "rel_path": prefix + name, "is_dir": not is_file, "size": info.st_size if is_file else 0,
+                      "modified": datetime.fromtimestamp(info.st_mtime, UTC).isoformat()})
+    return items, page.next_cursor
+
+
+async def list_folder(rel: str = "", limit: int = DEFAULT_PAGE, cursor: str | None = None) -> dict[str, Any]:
     sandbox = workspace()
     clean = "/".join(sandbox.clean_parts(rel)) if rel else ""
     folder = sandbox.resolve(clean, allow_root=True)
     if not folder.is_dir():
         raise WorkspaceError("folder not found", 404)
-    entries = await asyncio.to_thread(sandbox.list_dir, clean)
-    paths = [e.rel_path for e in entries if not e.is_dir]
-    records: dict[str, WorkspaceFile] = {}
+    prefix = f"{sandbox.rel(folder)}/" if clean else ""  # as spelled on disk: that is what the database stores
+    items, next_cursor = await asyncio.to_thread(_read_folder, folder, prefix, limit, cursor)
+    paths = [item["rel_path"] for item in items if not item["is_dir"]]
+    known: dict[str, dict[str, Any]] = {}
     if paths:
         async with session_scope() as db:
-            rows = (await db.execute(select(WorkspaceFile).where(WorkspaceFile.rel_path.in_(paths), WorkspaceFile.trashed.is_(False)))).scalars().all()
-            records = {row.rel_path: row for row in rows}
-    items = []
-    for entry in entries:
-        record = records.get(entry.rel_path)
-        item = {
-            "name": entry.name,
-            "rel_path": entry.rel_path,
-            "is_dir": entry.is_dir,
-            "size": entry.size,
-            "modified": entry.modified.isoformat(),
-        }
-        if record is not None:
-            item.update(file_json(record))
-        elif not entry.is_dir:
-            item.update(id=None, kind=kind_for(entry.rel_path), scan_status="unregistered", versions=0, ai_access=False,
+            rows = (await db.execute(_select_files().where(WorkspaceFile.rel_path.in_(paths), WorkspaceFile.trashed.is_(False)))).all()
+        known = {record.rel_path: file_json(record, note) for record, note in rows}
+    for item in items:
+        if item["rel_path"] in known:
+            item.update(known[item["rel_path"]])
+        elif not item["is_dir"]:
+            item.update(id=None, kind=kind_for(item["rel_path"]), scan_status="unregistered", versions=0, ai_access=False,
                         scan_detail="placed on disk outside the app - scan it to register")
-        items.append(item)
-    return {"path": clean, "breadcrumbs": breadcrumbs(clean), "items": items}
+    return {"path": clean, "breadcrumbs": breadcrumbs(clean), "items": items, "next_cursor": next_cursor}
 
 
-async def recent_files(kinds: tuple[str, ...] = OFFICE_KINDS, limit: int = 30) -> list[dict[str, Any]]:
+async def recent_files(kinds: tuple[str, ...] = OFFICE_KINDS, limit: int = DEFAULT_PAGE, cursor: str | None = None) -> dict[str, Any]:
+    stmt = _select_files().where(WorkspaceFile.kind.in_(kinds), WorkspaceFile.trashed.is_(False))
     async with session_scope() as db:
-        rows = (
-            await db.execute(
-                select(WorkspaceFile)
-                .where(WorkspaceFile.kind.in_(kinds), WorkspaceFile.trashed.is_(False))
-                .order_by(WorkspaceFile.updated_at.desc())
-                .limit(limit)
-            )
-        ).scalars().all()
-    return [file_json(r) for r in rows]
+        page = await fetch_page(db, stmt, [WorkspaceFile.updated_at.desc(), WorkspaceFile.id.desc()], limit=limit, cursor=cursor)
+    return {"files": [file_json(record, note) for record, note in page.items], "next_cursor": page.next_cursor}
 
 
 async def get_record(file_id: int, *, ai: bool = False) -> WorkspaceFile:
@@ -406,19 +430,19 @@ async def rescan(rel: str) -> dict[str, Any]:
 
 
 # -------------------------------------------------------------- quarantine
-async def list_quarantine() -> list[dict[str, Any]]:
+async def list_quarantine(limit: int = DEFAULT_PAGE, cursor: str | None = None) -> dict[str, Any]:
+    """``total`` comes with the first page. A file that is gone from the disk (an antivirus may remove it) is listed as
+    ``missing``, so the list and its count agree; deleting it clears the entry."""
+    quarantined = func.starts_with(ScanReport.target, literal_column("'quarantine/'"))  # literal: matches ix_scan_reports_quarantine
     async with session_scope() as db:
-        rows = (
-            await db.execute(
-                select(ScanReport).where(func.starts_with(ScanReport.target, "quarantine/")).order_by(ScanReport.scanned_at.desc()).limit(300)
-            )
-        ).scalars().all()
+        page = await fetch_page(db, select(ScanReport).where(quarantined), [ScanReport.scanned_at.desc(), ScanReport.id.desc()],
+                                limit=limit, cursor=cursor)
+        total = None if cursor else await db.scalar(select(func.count(ScanReport.id)).where(quarantined))
+    names = [row.target.removeprefix("quarantine/") for row in page.items]
+    present = await asyncio.to_thread(lambda: {name for name in names if _quarantine_path(name).exists()})
     items = []
-    for row in rows:
-        stored = row.target.removeprefix("quarantine/")
-        path = _quarantine_path(stored)
-        if not path.exists():
-            continue
+    for row, stored in zip(page.items, names):
+        missing = stored not in present
         try:
             detail = json.loads(row.detail or "{}")
         except ValueError:
@@ -426,18 +450,19 @@ async def list_quarantine() -> list[dict[str, Any]]:
         items.append({
             "id": row.id, "name": detail.get("name", stored), "verdict": row.verdict, "engine": row.engine,
             "findings": detail.get("findings", []), "intended": detail.get("intended", ""), "size": detail.get("size", 0),
-            "releasable": bool(detail.get("releasable")), "sha256": row.sha256, "scanned_at": row.scanned_at.isoformat(),
+            "releasable": bool(detail.get("releasable")) and not missing, "missing": missing, "sha256": row.sha256,
+            "scanned_at": row.scanned_at.isoformat(),
         })
-    return items
+    return {"items": items, "next_cursor": page.next_cursor, **({} if total is None else {"total": total})}
 
 
-async def _quarantined(report_id: int) -> tuple[ScanReport, dict[str, Any], Path]:
+async def _quarantined(report_id: int, *, may_be_missing: bool = False) -> tuple[ScanReport, dict[str, Any], Path]:
     async with session_scope() as db:
         report = await db.get(ScanReport, report_id)
     if report is None or not report.target.startswith("quarantine/"):
         raise WorkspaceError("quarantined file not found", 404)
     path = _quarantine_path(report.target.removeprefix("quarantine/"))
-    if not path.exists():
+    if not may_be_missing and not path.exists():
         raise WorkspaceError("quarantined file is missing on disk", 404)
     try:
         detail = json.loads(report.detail or "{}")
@@ -470,7 +495,7 @@ async def release(report_id: int) -> dict[str, Any]:
 
 
 async def delete_quarantined(report_id: int) -> None:
-    report, _detail, path = await _quarantined(report_id)
+    report, _detail, path = await _quarantined(report_id, may_be_missing=True)
     await asyncio.to_thread(_unlink, path)
     async with session_scope() as db:
         await db.execute(update(ScanReport).where(ScanReport.id == report_id).values(target=("purged/" + report.target.removeprefix("quarantine/"))[:500]))
