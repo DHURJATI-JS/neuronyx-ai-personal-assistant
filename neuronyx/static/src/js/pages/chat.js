@@ -7,12 +7,18 @@ import { contextMenu, moreButton } from "../contextmenu.js";
 import { register } from "../shortcuts.js";
 import { navigate } from "../app.js";
 import { pictureTray, visionStatus, wireDrop, wirePaste } from "../picture-tray.js";
+import { allPages, cursorParam, pager } from "../pager.js";
+
+const PAGE = 50; // sessions / messages per request
+let leftList = null; // the session list as it was a moment ago, when another session was opened from it
 
 export async function init(main, data) {
   const els = {
     list: main.querySelector("#chat-list"),
+    listScroll: main.querySelector("#chat-list-scroll"),
     filter: main.querySelector("#chat-filter"),
     messages: main.querySelector("#chat-messages"),
+    older: main.querySelector("#chat-older"),
     scroll: main.querySelector("#chat-scroll"),
     form: main.querySelector("#chat-form"),
     input: main.querySelector("#chat-input"),
@@ -28,9 +34,13 @@ export async function init(main, data) {
     tray: main.querySelector("#chat-attachments"),
     drop: main.querySelector("#chat-main"),
   };
+  const place = leftList && performance.now() - leftList.at < 3000 ? leftList : null;
+  leftList = null;
   const state = {
     conversationId: data.conversation_id || null,
-    conversations: [],
+    current: null, // the open conversation as the server described it (the list may not have it loaded)
+    conversations: [], // the rows loaded so far
+    filter: place ? place.filter : "",
     characters: [],
     character: null,
     streams: new Map(),
@@ -42,9 +52,11 @@ export async function init(main, data) {
 
   // ------------------------------------------------------------ characters
   try {
-    const chars = await api("/api/characters");
-    state.characters = chars.characters || [];
-    const activeId = chars.active_id;
+    let activeId = null;
+    state.characters = await allPages((cursor) => api(`/api/characters?limit=200${cursorParam(cursor)}`), (chars) => {
+      if (chars.active_id !== undefined) activeId = chars.active_id;
+      return chars.characters || [];
+    });
     clear(els.character);
     for (const c of state.characters) els.character.append(h("option", { value: String(c.id), selected: c.id === activeId }, c.name));
     state.character = state.characters.find((c) => c.id === activeId) || state.characters[0] || null;
@@ -63,42 +75,71 @@ export async function init(main, data) {
   els.provider.addEventListener("change", () => storage.set("chat:provider", els.provider.value));
 
   // --------------------------------------------------------- conversations
-  async function loadConversations() {
-    const result = await api("/api/conversations?limit=200");
-    state.conversations = result.conversations;
-    renderConversationList();
+  // Opening a session builds this page again: its list starts as long, filtered and scrolled as the old one was.
+  const pageSize = Math.min(200, Math.max(PAGE, place ? place.rows : 0));
+  els.filter.value = state.filter;
+  const sessions = pager({
+    after: els.list,
+    load: (cursor, signal) => {
+      const search = state.filter ? `&q=${encodeURIComponent(state.filter)}` : "";
+      return api(`/api/conversations?limit=${pageSize}${search}${cursorParam(cursor)}`, { signal });
+    },
+    render: (result, first) => {
+      if (first) state.conversations = [];
+      const known = new Set(state.conversations.map((c) => c.id));
+      const rows = result.conversations.filter((c) => !known.has(c.id)); // one that moved between two pages is listed once
+      state.conversations.push(...rows);
+      drawConversations(rows, first);
+    },
+  });
+
+  async function firstConversations() {
+    await sessions.reset();
+    if (!place) return;
+    let rows = 0;
+    while (state.conversations.length < place.rows && state.conversations.length > rows && !sessions.done) {
+      rows = state.conversations.length;
+      await sessions.more();
+    }
+    els.listScroll.scrollTop = place.top;
+    els.list.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
   }
 
-  function renderConversationList() {
-    const term = els.filter.value.trim().toLowerCase();
-    clear(els.list);
-    for (const c of state.conversations) {
-      if (term && !c.title.toLowerCase().includes(term)) continue;
-      const active = c.id === state.conversationId;
-      els.list.append(h("li", { class: "group relative", dataset: { convId: String(c.id) } }, h("a", {
-        href: `/chat/${c.id}`,
-        class: `flex items-center gap-2 py-1.5 pr-8 pl-2 text-[12.5px] no-underline ${active ? "bg-panel3 text-arch2" : "text-dim hover:bg-panel2 hover:text-fg"}`,
-        "aria-current": active ? "page" : null,
-      }, h("span", { class: "nyx-badge !px-1 !text-[9.5px]" }, c.mode),
-        c.pinned ? h("span", { class: "flex-none", title: "pinned" }, icon("pin", { size: 11, color: "e3b341" })) : null,
-        h("span", { class: "min-w-0 flex-1 truncate" }, c.title),
-        h("span", { class: "text-[10px] text-mute" }, String(c.messages))),
-      moreButton(() => conversationItems(c), { title: c.title, label: `options for ${c.title}`, cls: "nyx-row-more" })));
-    }
-    if (!els.list.childElementCount) els.list.append(h("li", { class: "p-2 text-mute" }, term ? "no match" : "no sessions yet"));
+  function drawConversations(rows, first) {
+    if (first) clear(els.list);
+    els.list.append(...rows.map(conversationRow));
+    if (!els.list.childElementCount) els.list.append(h("li", { class: "p-2 text-mute" }, state.filter ? "no match" : "no sessions yet"));
   }
-  els.filter.addEventListener("input", renderConversationList);
+
+  function conversationRow(c) {
+    const active = c.id === state.conversationId;
+    return h("li", { class: "group relative", dataset: { convId: String(c.id) } }, h("a", {
+      href: `/chat/${c.id}`,
+      class: `flex items-center gap-2 py-1.5 pr-8 pl-2 text-[12.5px] no-underline ${active ? "bg-panel3 text-arch2" : "text-dim hover:bg-panel2 hover:text-fg"}`,
+      "aria-current": active ? "page" : null,
+    }, h("span", { class: "nyx-badge !px-1 !text-[9.5px]" }, c.mode),
+      c.pinned ? h("span", { class: "flex-none", title: "pinned" }, icon("pin", { size: 11, color: "e3b341" })) : null,
+      h("span", { class: "min-w-0 flex-1 truncate" }, c.title),
+      h("span", { class: "text-[10px] text-mute" }, String(c.messages))),
+    moreButton(() => conversationItems(c), { title: c.title, label: `options for ${c.title}`, cls: "nyx-row-more" }));
+  }
+  els.filter.addEventListener("input", debounce(() => {
+    const term = els.filter.value.trim();
+    if (state.disposed || term === state.filter) return;
+    state.filter = term;
+    sessions.reset().then(() => {
+      els.listScroll.scrollTop = 0;
+    });
+  }, 200));
 
   function startNewSession() {
     history.pushState({}, "", "/chat");
     state.conversationId = null;
-    for (const stream of state.streams.values()) stream.close();
-    state.streams.clear();
-    state.nodes.clear();
-    clear(els.messages);
+    older.reset(); // there is nothing to load for a new session: this forgets the old one's next page
+    dropMessages();
     els.title.value = "new session";
     showGreeting();
-    renderConversationList();
+    drawConversations(state.conversations, true);
     restoreDraft();
     els.input.focus();
   }
@@ -116,7 +157,7 @@ export async function init(main, data) {
   const convById = (id) => state.conversations.find((c) => c.id === Number(id));
   function currentConversation() {
     if (!state.conversationId) return null;
-    return convById(state.conversationId) || { id: state.conversationId, title: els.title.value, pinned: false };
+    return convById(state.conversationId) || { pinned: false, ...state.current, id: state.conversationId, title: els.title.value };
   }
 
   async function renameConversation(conv) {
@@ -127,13 +168,14 @@ export async function init(main, data) {
     await api(`/api/conversations/${conv.id}`, { method: "PATCH", body: { title: clean } });
     if (conv.id === state.conversationId) els.title.value = clean;
     toast("renamed", "ok", 1200);
-    await loadConversations();
+    await sessions.refresh();
   }
 
   async function togglePin(conv) {
     await api(`/api/conversations/${conv.id}`, { method: "PATCH", body: { pinned: !conv.pinned } });
+    if (state.current && conv.id === state.conversationId) state.current.pinned = !conv.pinned;
     toast(conv.pinned ? "unpinned" : "pinned to the top", "ok", 1200);
-    await loadConversations();
+    await sessions.refresh();
   }
 
   function exportConversation(conv, format = "md") {
@@ -147,7 +189,7 @@ export async function init(main, data) {
     await api(`/api/conversations/${conv.id}`, { method: "DELETE" });
     toast("session deleted", "ok", 1500);
     if (conv.id === state.conversationId) startNewSession();
-    await loadConversations();
+    await sessions.refresh();
   }
 
   function conversationItems(conv) {
@@ -179,7 +221,7 @@ export async function init(main, data) {
   els.title.addEventListener("change", async () => {
     if (!state.conversationId) return;
     await api(`/api/conversations/${state.conversationId}`, { method: "PATCH", body: { title: els.title.value.slice(0, 200) } }).catch(errorToast);
-    loadConversations().catch(console.error);
+    sessions.refresh();
   });
 
   // ------------------------------------------------------------- messages
@@ -211,7 +253,7 @@ export async function init(main, data) {
       h("div", { class: "min-w-0 flex-1" }, meta, content, actionsBox, tools));
     const entry = { msg, node, content, badges, tools, actionsBox, text: msg.content || "", pending: false };
     state.nodes.set(msg.id, entry);
-    paint(entry);
+    draw(entry);
     renderTools(entry);
     return entry;
   }
@@ -227,23 +269,28 @@ export async function init(main, data) {
     for (const fb of (m.meta && m.meta.fallbacks) || []) entry.badges.append(h("span", { class: "nyx-badge nyx-badge-warn", title: fb.reason }, `${fb.from} ✗`));
   }
 
+  function draw(entry) {
+    if (entry.msg.role === "user") {
+      clear(entry.content);
+      const pictures = (entry.msg.meta && entry.msg.meta.images) || [];
+      if (pictures.length) entry.content.append(pictureGrid(pictures));
+      if (entry.text) entry.content.append(h("p", { class: "whitespace-pre-wrap" }, entry.text));
+    } else {
+      renderInto(entry.content, entry.text || "");
+      if (entry.msg.status === "streaming") entry.content.classList.add("nyx-cursor");
+      else entry.content.classList.remove("nyx-cursor");
+    }
+    setBadges(entry);
+  }
+
+  // a message that changes while it streams in: at most one redraw per frame
   function paint(entry) {
     if (entry.pending) return;
     entry.pending = true;
     requestAnimationFrame(() => {
       entry.pending = false;
       const stick = nearBottom();
-      if (entry.msg.role === "user") {
-        clear(entry.content);
-        const pictures = (entry.msg.meta && entry.msg.meta.images) || [];
-        if (pictures.length) entry.content.append(pictureGrid(pictures));
-        if (entry.text) entry.content.append(h("p", { class: "whitespace-pre-wrap" }, entry.text));
-      } else {
-        renderInto(entry.content, entry.text || "");
-        if (entry.msg.status === "streaming") entry.content.classList.add("nyx-cursor");
-        else entry.content.classList.remove("nyx-cursor");
-      }
-      setBadges(entry);
+      draw(entry);
       if (stick) scrollDown(true);
     });
   }
@@ -271,13 +318,20 @@ export async function init(main, data) {
     return speak(entry.text, { characterId: state.character ? state.character.id : null }).catch(errorToast);
   }
 
+  // messages from the server name their proposals only: the document or mail itself is loaded when it is opened
+  async function openAction(action) {
+    const full = action.preview ? action : await api(`/api/actions/${action.id}`);
+    if (full.status === "preparing") watchAction(full);
+    else showAction(full);
+  }
+
   function renderActions(entry, actions) {
     clear(entry.actionsBox);
     for (const action of actions) {
       entry.actionsBox.append(h("button", {
         type: "button",
         class: "nyx-chip is-memory",
-        onclick: () => (action.status === "preparing" ? watchAction(action) : showAction(action)),
+        onclick: () => openAction(action).catch(errorToast),
       }, icon("sparkling", { size: 13, color: "3fb2ef" }), `${action.label}: ${action.title}`, h("span", { class: "nyx-badge" }, action.status)));
     }
   }
@@ -315,7 +369,7 @@ export async function init(main, data) {
         paint(entry);
         renderTools(entry);
         storage.remove(`stream:${m.id}`);
-        loadConversations().catch(() => null);
+        sessions.refresh();
       },
     }, { from });
     state.streams.set(m.id, stream);
@@ -344,8 +398,8 @@ export async function init(main, data) {
   }
 
   function lastAssistant() {
-    let last = null;
-    for (const entry of state.nodes.values()) if (entry.msg.role === "assistant") last = entry;
+    let last = null; // by id: older messages are added to the map after newer ones
+    for (const entry of state.nodes.values()) if (entry.msg.role === "assistant" && (!last || entry.msg.id > last.msg.id)) last = entry;
     return last;
   }
 
@@ -489,32 +543,53 @@ export async function init(main, data) {
       h("p", { class: "text-[11px] text-mute" }, "Try: “plan a 3-day trip to Kyoto” · “write a python function to dedupe a list” · “make a 5 slide deck about solar power”")));
   }
 
-  async function loadMessages() {
-    clear(els.messages);
+  function dropMessages() {
+    for (const stream of state.streams.values()) stream.close();
+    state.streams.clear();
     state.nodes.clear();
-    if (!state.conversationId) {
-      showGreeting();
-      return;
-    }
-    const result = await api(`/api/conversations/${state.conversationId}/messages?limit=200`);
-    els.title.value = result.conversation.title;
-    if (result.conversation.character) {
-      const found = state.characters.find((c) => c.id === result.conversation.character.id);
-      if (found) {
-        state.character = found;
-        els.character.value = String(found.id);
-      }
-    }
-    for (const msg of result.messages) {
-      const entry = messageNode(msg);
-      els.messages.append(entry.node);
-      const ids = (msg.meta && msg.meta.actions) || [];
-      if (ids.length) renderActions(entry, ids.map((id) => result.actions[id]).filter(Boolean));
-      if (msg.status === "streaming") attachStream(entry, "0");
-    }
-    if (!result.messages.length) showGreeting();
-    scrollDown(true);
+    clear(els.messages);
   }
+
+  function openedConversation(conversation) {
+    state.current = conversation;
+    els.title.value = conversation.title;
+    const found = conversation.character && state.characters.find((c) => c.id === conversation.character.id);
+    if (found) {
+      state.character = found;
+      els.character.value = String(found.id);
+    }
+  }
+
+  // The newest messages first; scrolling up to the top loads the ones before them.
+  const older = pager({
+    after: els.older,
+    label: "older messages",
+    load: async (cursor, signal) => (state.conversationId
+      ? api(`/api/conversations/${state.conversationId}/messages?limit=${PAGE}${cursorParam(cursor)}`, { signal })
+      : { messages: [] }),
+    render: (result, first) => {
+      const reading = first ? null : els.messages.firstElementChild;
+      const top = reading ? reading.getBoundingClientRect().top : 0;
+      if (first) {
+        dropMessages();
+        state.current = null;
+        if (result.conversation) openedConversation(result.conversation);
+      }
+      const entries = result.messages.map(messageNode);
+      els.messages.prepend(...entries.map((entry) => entry.node));
+      for (const entry of entries) {
+        const ids = (entry.msg.meta && entry.msg.meta.actions) || [];
+        if (ids.length) renderActions(entry, ids.map((id) => result.actions[id]).filter(Boolean));
+        if (entry.msg.status === "streaming") attachStream(entry, "0");
+      }
+      showGreeting();
+      queueMicrotask(() => { // the pager has shown or hidden its button by then, and nothing is on screen yet
+        if (reading) els.scroll.scrollTop += reading.getBoundingClientRect().top - top; // what is being read stays where it is
+        else scrollDown(true);
+      });
+    },
+  });
+  const opened = older.reset();
 
   // ------------------------------------------------------------- composer
   function autoGrow() {
@@ -546,6 +621,7 @@ export async function init(main, data) {
       const ready = await tray.settle();
       if (tray.failed()) toast("pictures that failed were left out", "warn");
       if (!text && !ready.length) return;
+      await opened; // the history is drawn first: it would replace a message that is already there
       const result = await api("/api/chat/send", {
         method: "POST",
         body: {
@@ -577,7 +653,7 @@ export async function init(main, data) {
       }
       attachStream(botEntry, "0");
       scrollDown(true);
-      loadConversations().catch(() => null);
+      sessions.refresh();
     } catch (err) {
       errorToast(err, "send failed");
     } finally {
@@ -618,6 +694,7 @@ export async function init(main, data) {
       }, icon(item.source === "memory" ? "brain" : "idea", { size: 13, color: item.source === "memory" ? "3fb2ef" : "8b98a8" }),
         h("span", { class: "truncate" }, item.source === "memory" ? item.text : item.text)));
     }
+    scrollDown(); // the chips make the composer taller: whoever was reading the end still sees it
     const placeholders = items.map((item) => item.placeholder);
     let index = 0;
     clearInterval(state.placeholderTimer);
@@ -630,7 +707,7 @@ export async function init(main, data) {
     }
   }
 
-  await Promise.all([loadConversations(), loadMessages()]).catch(errorToast);
+  await Promise.all([firstConversations(), opened]);
   loadSuggestions().catch(console.error);
   restoreDraft();
   const prompt = new URLSearchParams(location.search).get("prompt");
@@ -641,11 +718,12 @@ export async function init(main, data) {
   els.input.focus();
 
   // ------------------------------------------------------------- shortcuts
-  function step(delta) {
+  async function step(delta) {
     const list = state.conversations;
     if (!list.length) return;
     const index = list.findIndex((c) => c.id === state.conversationId);
     const next = index < 0 ? (delta > 0 ? 0 : list.length - 1) : index + delta;
+    if (next === list.length) await sessions.more(); // the last row loaded so far: the next session is on the next page
     if (next >= 0 && next < list.length) navigate(`/chat/${list[next].id}`);
   }
   const offKeys = register("Chat", [
@@ -664,6 +742,7 @@ export async function init(main, data) {
 
   return () => {
     state.disposed = true;
+    leftList = { rows: state.conversations.length, top: els.listScroll.scrollTop, filter: state.filter, at: performance.now() };
     clearInterval(state.placeholderTimer);
     for (const stream of state.streams.values()) stream.close();
     offKeys();

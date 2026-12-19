@@ -1,6 +1,7 @@
-import { api, clear, copyText, download, every, fmtRelative, h, icon, on, toast } from "../core.js";
-import { showAction, watchAction } from "../actions-ui.js";
+import { api, clear, copyText, download, errorToast, every, fmtRelative, h, icon, on, toast } from "../core.js";
+import { reviewAction } from "../app.js";
 import { contextMenu } from "../contextmenu.js";
+import { cursorParam, pager } from "../pager.js";
 
 function row(label, value) {
   return [h("dt", { class: "text-arch2" }, label), h("dd", { class: "truncate text-fg" }, String(value))];
@@ -47,11 +48,11 @@ async function suggestions(main) {
 }
 
 async function today(main) {
-  const [todos, reminders] = await Promise.all([api("/api/todos?show=open"), api("/api/reminders")]);
+  const [todos, reminders] = await Promise.all([api("/api/todos?show=open&limit=7"), api("/api/reminders?limit=4")]);
   const box = clear(main.querySelector("#dash-today"));
-  const upcoming = reminders.reminders.filter((r) => !r.delivered).slice(0, 4);
+  const upcoming = reminders.reminders.filter((r) => !r.delivered); // the ones still to come are first in the list
   for (const r of upcoming) box.append(h("div", { class: "flex gap-2" }, icon("alarm", { size: 14, color: "e3b341" }), h("span", { class: "flex-1 truncate" }, r.text), h("span", { class: "text-mute" }, fmtRelative(r.remind_at))));
-  for (const t of todos.todos.slice(0, 7)) box.append(h("div", { class: "flex gap-2" }, h("span", { class: t.priority === 1 ? "text-bad" : "text-dim" }, "[ ]"), h("span", { class: "truncate" }, t.title)));
+  for (const t of todos.todos) box.append(h("div", { class: "flex gap-2" }, h("span", { class: t.priority === 1 ? "text-bad" : "text-dim" }, "[ ]"), h("span", { class: "truncate" }, t.title)));
   if (!box.childElementCount) box.append(h("p", { class: "text-mute" }, "nothing scheduled — enjoy the quiet."));
   box.append(h("a", { href: "/tasks", class: "mt-2 inline-block text-[11.5px]" }, "open tasks →"));
 }
@@ -66,15 +67,22 @@ async function recent(main) {
   if (!data.conversations.length) list.append(h("li", { class: "text-mute" }, "no sessions yet — say hi in chat or live mode."));
 }
 
-async function actions(main) {
-  const data = await api("/api/actions/pending");
-  const box = clear(main.querySelector("#dash-actions"));
-  for (const action of data.actions) {
-    box.append(h("div", { class: "nyx-card flex items-center gap-3" },
-      h("span", { class: "nyx-badge nyx-badge-warn" }, action.status), h("span", { class: "flex-1 truncate" }, action.title),
-      h("button", { class: "nyx-btn nyx-btn-sm", type: "button", onclick: () => (action.status === "preparing" ? watchAction(action) : showAction(action)) }, "review")));
-  }
-  if (!data.actions.length) box.append(h("p", { class: "text-mute" }, "no pending proposals."));
+function actions(main) {
+  const box = main.querySelector("#dash-actions");
+  return pager({
+    after: box,
+    auto: false, // the newest are enough here: older ones come with the button
+    load: (cursor, signal) => api(`/api/actions/pending?limit=20${cursorParam(cursor)}`, { signal }),
+    render: (data, first) => {
+      if (first) clear(box);
+      for (const action of data.actions) {
+        box.append(h("div", { class: "nyx-card flex items-center gap-3" },
+          h("span", { class: "nyx-badge nyx-badge-warn" }, action.status), h("span", { class: "flex-1 truncate" }, action.title),
+          h("button", { class: "nyx-btn nyx-btn-sm", type: "button", onclick: () => reviewAction(action.id).catch(errorToast) }, "review")));
+      }
+      if (first && !data.actions.length) box.append(h("p", { class: "text-mute" }, "no pending proposals."));
+    },
+  }).reset();
 }
 
 async function jobs(main) {
@@ -119,7 +127,7 @@ export function init(main) {
   suggestions(main).catch(console.error);
   today(main).catch(console.error);
   recent(main).catch(console.error);
-  actions(main).catch(console.error);
+  actions(main);
   stops.push(every(6000, () => jobs(main)));
   stops.push(on("status", (status) => renderStatus(main, status)));
   api("/api/system/status").then((status) => renderStatus(main, status)).catch(console.error);

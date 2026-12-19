@@ -1,6 +1,6 @@
 // Ctrl+K quick switcher: jump to a page, a recent session or a common action by typing a few letters.
 // ↑/↓ move · Enter opens · Ctrl+Enter opens in a new tab · Esc closes. No innerHTML, no regex.
-import { $$, api, fmtRelative, h, icon } from "./core.js";
+import { $$, api, debounce, fmtRelative, h, icon } from "./core.js";
 import { showHelp } from "./shortcuts.js";
 
 const ACTIONS = [
@@ -30,6 +30,13 @@ function pages() {
   return out;
 }
 
+const sessionItems = (data) => (data.conversations || []).map((c) => ({
+  label: c.title || `session #${c.id}`,
+  sub: `${c.mode}${c.last_message_at ? " · " + fmtRelative(c.last_message_at) : ""}`,
+  icon: c.mode === "live" ? "microphone" : c.mode === "terminal" ? "console" : "chat-message",
+  href: `/chat/${c.id}`,
+}));
+
 function matches(item, terms) {
   const hay = `${item.label} ${item.sub || ""}`.toLowerCase();
   return terms.every((term) => hay.includes(term));
@@ -57,7 +64,7 @@ export function openSwitcher({ go = (href) => location.assign(href) } = {}) {
     openState.input.focus();
     return;
   }
-  const groups = { actions: ACTIONS, pages: pages(), sessions: [] };
+  const groups = { actions: ACTIONS, pages: pages(), sessions: [], found: [] }; // the recent sessions, and older ones found by title
   const input = h("input", { class: "nyx-input", type: "text", placeholder: "jump to a page, session or action…", "aria-label": "Jump to",
     autocomplete: "off", spellcheck: "false", role: "combobox", "aria-expanded": "true", "aria-controls": "nyx-switch-list" });
   const list = h("ul", { class: "nyx-switch-list", id: "nyx-switch-list", role: "listbox", "aria-label": "Results" });
@@ -70,6 +77,7 @@ export function openSwitcher({ go = (href) => location.assign(href) } = {}) {
   backdrop.append(win);
   let visible = [];
   let selected = 0;
+  let moved = false; // the user picked a row: sessions that arrive later must not shift the selection to another one
 
   function choose(item, newTab = false) {
     if (!item) return;
@@ -94,8 +102,11 @@ export function openSwitcher({ go = (href) => location.assign(href) } = {}) {
   function render() {
     const terms = input.value.toLowerCase().split(" ").filter(Boolean);
     const pick = (items) => items.filter((item) => matches(item, terms)).sort((a, b) => score(a, terms) - score(b, terms));
+    const recent = new Set(groups.sessions.map((item) => item.href));
+    const sessions = [...groups.sessions, ...groups.found.filter((item) => !recent.has(item.href))];
+    const picked = moved && visible[selected];
     const sections = terms.length
-      ? [["pages", pick(groups.pages)], ["sessions", pick(groups.sessions)], ["actions", pick(groups.actions)]]
+      ? [["pages", pick(groups.pages)], ["sessions", pick(sessions)], ["actions", pick(groups.actions)]]
       : [["actions", groups.actions], ["sessions", groups.sessions.slice(0, 8)], ["pages", groups.pages]];
     while (list.firstChild) list.firstChild.remove();
     visible = [];
@@ -110,6 +121,7 @@ export function openSwitcher({ go = (href) => location.assign(href) } = {}) {
           onmousemove: () => {
             if (selected !== index) {
               selected = index;
+              moved = true;
               paintSelection();
             }
           },
@@ -119,19 +131,35 @@ export function openSwitcher({ go = (href) => location.assign(href) } = {}) {
       }
     }
     if (!visible.length) list.append(h("li", { class: "px-2 py-3 text-center text-mute" }, "nothing matches"));
-    selected = Math.min(selected, Math.max(0, visible.length - 1));
+    const again = picked ? visible.findIndex((item) => item === picked || (item.href && item.href === picked.href)) : -1;
+    selected = again >= 0 ? again : Math.min(selected, Math.max(0, visible.length - 1));
     paintSelection();
   }
 
+  const isOpen = () => !!openState && openState.input === input;
+  // only the recent sessions are loaded here: the server finds the others by title
+  const findSessions = debounce(() => {
+    const term = input.value.trim().slice(0, 200);
+    if (!isOpen() || !term) return;
+    api(`/api/conversations?limit=25&q=${encodeURIComponent(term)}`).then((data) => {
+      if (!isOpen() || input.value.trim().slice(0, 200) !== term) return;
+      groups.found = sessionItems(data);
+      render();
+    }).catch(() => null);
+  }, 150);
+
   input.addEventListener("input", () => {
     selected = 0;
+    moved = false;
     render();
+    findSessions();
   });
   input.addEventListener("keydown", (event) => {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       if (!visible.length) return;
       selected = (selected + (event.key === "ArrowDown" ? 1 : -1) + visible.length) % visible.length;
+      moved = true;
       paintSelection();
     } else if (event.key === "Enter") {
       event.preventDefault();
@@ -153,13 +181,8 @@ export function openSwitcher({ go = (href) => location.assign(href) } = {}) {
   render();
   input.focus();
   api("/api/conversations?limit=40").then((data) => {
-    if (!openState || openState.input !== input) return;
-    groups.sessions = (data.conversations || []).map((c) => ({
-      label: c.title || `session #${c.id}`,
-      sub: `${c.mode}${c.last_message_at ? " · " + fmtRelative(c.last_message_at) : ""}`,
-      icon: c.mode === "live" ? "microphone" : c.mode === "terminal" ? "console" : "chat-message",
-      href: `/chat/${c.id}`,
-    }));
+    if (!isOpen()) return;
+    groups.sessions = sessionItems(data);
     render();
   }).catch(() => null);
 }

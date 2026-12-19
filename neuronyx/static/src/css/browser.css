@@ -1,6 +1,6 @@
 /* built-in browser: tab strip, address bar, reader typography, search results, start page (theme variables only) */
 @layer components {
-  .nyx-web-tabs { @apply flex items-end gap-0.5 overflow-x-auto border-b border-line bg-void/50 px-1.5 pt-1.5; scrollbar-width: thin; }
+  .nyx-web-tabs { @apply flex items-end gap-0.5 overflow-x-auto border-b border-line bg-void/50 px-1.5 pt-1.5; scrollbar-width: thin; contain: inline-size; }
   .nyx-web-tab {
     @apply relative flex max-w-[220px] min-w-[110px] flex-1 cursor-pointer items-center gap-1.5 border border-b-0 border-transparent bg-panel/60 px-2.5 py-1 text-[11.5px] text-dim transition-colors select-none hover:bg-panel2 hover:text-fg;
     flex-basis: 160px;
@@ -73,11 +73,11 @@
   #web-dl { @apply relative; }
   .nyx-web-dl-count { @apply absolute -top-1 -right-1 grid h-4 min-w-4 place-items-center rounded-full bg-arch px-1 text-[9.5px] font-bold text-void; }
 
-  /* bookmarks bar */
-  .nyx-web-bookmarks { @apply flex min-h-[30px] items-center gap-1 overflow-x-auto border-b border-line bg-panel/60 px-2 py-1 text-[11.5px]; scrollbar-width: thin; }
+  /* bookmarks bar (like the tabs it scrolls by itself: contain keeps a long one from stretching the page) */
+  .nyx-web-bookmarks { @apply flex min-h-[30px] items-center gap-1 overflow-x-auto border-b border-line bg-panel/60 px-2 py-1 text-[11.5px]; scrollbar-width: thin; contain: inline-size; }
   .nyx-web-mark { @apply max-w-[180px] flex-none truncate rounded-sm px-2 py-0.5 text-dim no-underline hover:bg-panel3 hover:text-fg; }
   .nyx-web-mark.is-folder { @apply text-fg; }
-  .nyx-web-mark.is-all { @apply ml-auto text-mute; }
+  .nyx-web-mark.is-all { @apply sticky -right-2 ml-auto bg-panel text-mute; }
 
   /* history / bookmarks / downloads */
   .nyx-web-internal { @apply space-y-4; }

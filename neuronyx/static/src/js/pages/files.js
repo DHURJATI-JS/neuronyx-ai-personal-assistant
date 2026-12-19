@@ -2,6 +2,7 @@
 import { api, clear, confirmDialog, copyText, csrfToken, download, errorToast, fmtBytes, fmtRelative, h, icon, modal, promptDialog, toast } from "../core.js";
 import { APP, go, kindIcon } from "../office-common.js";
 import { contextMenu, moreButton } from "../contextmenu.js";
+import { cursorParam, pager } from "../pager.js";
 import { register } from "../shortcuts.js";
 
 const OFFICE = new Set(["docx", "xlsx", "pptx", "csv"]);
@@ -41,30 +42,45 @@ export async function init(main, data) {
     for (const button of main.querySelectorAll("[data-tab]")) button.classList.toggle("is-active", button.dataset.tab === tab);
     for (const panel of main.querySelectorAll("[data-panel]")) panel.hidden = panel.dataset.panel !== tab;
     syncUrl();
-    if (tab === "workspace") loadFolder(state.path);
-    if (tab === "recycle") loadBin();
-    if (tab === "quarantine") loadQuarantine();
+    lists[tab].refresh();
   }
 
   // ------------------------------------------------------------ workspace
-  async function loadFolder(path) {
-    try {
-      const result = await api(`/api/files?path=${encodeURIComponent(path)}`);
-      state.path = result.path;
-      syncUrl();
-      clear(els.crumbs);
-      result.breadcrumbs.forEach((crumb, index) => {
-        if (index) els.crumbs.append(h("span", { class: "text-mute" }, "/"));
-        els.crumbs.append(h("button", { type: "button", class: "text-arch2 hover:text-cyan", onclick: () => loadFolder(crumb.path) }, crumb.name));
-      });
-      clear(els.rows);
-      rowItems.clear();
-      for (const item of result.items) els.rows.append(fileRow(item));
-      if (!result.items.length) els.rows.append(h("tr", {}, h("td", { colspan: "6", class: "text-mute" }, "empty folder — drop files here to upload")));
-    } catch (err) {
-      errorToast(err, "cannot open folder");
-      if (path) loadFolder("");
-    }
+  const folder = pager({
+    after: els.rows.closest("table"),
+    load: async (cursor, signal) => {
+      const { path } = state;
+      try {
+        return await api(`/api/files?limit=100&path=${encodeURIComponent(path)}${cursorParam(cursor)}`, { signal });
+      } catch (err) {
+        if (path && !cursor && (err.status === 404 || err.status === 400)) { // gone, or renamed somewhere else
+          errorToast(err, "cannot open folder");
+          openFolder("");
+        }
+        throw err;
+      }
+    },
+    render: (data, first) => {
+      if (first) {
+        state.path = data.path;
+        syncUrl();
+        clear(els.crumbs);
+        data.breadcrumbs.forEach((crumb, index) => {
+          if (index) els.crumbs.append(h("span", { class: "text-mute" }, "/"));
+          els.crumbs.append(h("button", { type: "button", class: "text-arch2 hover:text-cyan", onclick: () => openFolder(crumb.path) }, crumb.name));
+        });
+        clear(els.rows);
+        rowItems.clear();
+      }
+      for (const item of data.items) els.rows.append(fileRow(item));
+      if (!els.rows.childElementCount) els.rows.append(h("tr", {}, h("td", { colspan: "6", class: "text-mute" }, "empty folder — drop files here to upload")));
+    },
+  });
+
+  function openFolder(path) {
+    state.path = path;
+    lastRow = -1;
+    return folder.reset();
   }
 
   function scanBadge(item) {
@@ -78,7 +94,7 @@ export async function init(main, data) {
   }
 
   function openItem(item) {
-    if (item.is_dir) loadFolder(item.rel_path);
+    if (item.is_dir) openFolder(item.rel_path);
     else if (item.id && OFFICE.has(item.kind)) go(`/office/${APP[item.kind]}/${item.id}`);
     else preview(item);
   }
@@ -172,12 +188,23 @@ export async function init(main, data) {
     const tr = document.activeElement === document.body ? null : rowOf(document.activeElement);
     return tr ? rowItems.get(tr.dataset.path) : null;
   };
-  function moveFocus(delta) {
-    const rows = Array.from(els.rows.querySelectorAll("tr[data-path]"));
+  const fileRows = () => Array.from(els.rows.querySelectorAll("tr[data-path]"));
+  let lastRow = -1; // a change redraws the rows: the arrow keys go on from here, not from the top
+  els.rows.addEventListener("focusin", () => {
+    lastRow = fileRows().indexOf(rowOf(document.activeElement));
+  });
+  async function moveFocus(delta) {
+    const rows = fileRows();
     if (!rows.length) return;
     const current = rows.indexOf(rowOf(document.activeElement));
-    const next = current < 0 ? (delta > 0 ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, current + delta));
-    rows[next].focus();
+    if (current < 0) {
+      const start = delta > 0 ? 0 : rows.length - 1;
+      rows[lastRow < 0 ? start : Math.min(lastRow, rows.length - 1)].focus();
+      return;
+    }
+    if (delta > 0 && current === rows.length - 1 && !folder.done) await folder.more(); // down from the last row loads the next page
+    const next = delta > 0 ? rows[current].nextElementSibling : rows[current].previousElementSibling;
+    if (next) next.focus();
   }
   const onWorkspace = () => state.tab === "workspace";
 
@@ -205,7 +232,7 @@ export async function init(main, data) {
     try {
       const result = await api("/api/files/scan", { method: "POST", body: { path: item.rel_path } });
       toast(result.verdict === "clean" ? `${item.name}: clean` : `${item.name}: ${result.verdict} — moved to quarantine`, result.verdict === "clean" ? "ok" : "error");
-      loadFolder(state.path);
+      folder.refresh();
       counts();
     } catch (err) {
       errorToast(err, "scan failed");
@@ -217,7 +244,7 @@ export async function init(main, data) {
     if (!name || name === item.name) return;
     try {
       await api("/api/files/rename", { method: "POST", body: { path: item.rel_path, new_name: name } });
-      loadFolder(state.path);
+      folder.refresh();
     } catch (err) {
       errorToast(err, "rename failed");
     }
@@ -229,7 +256,7 @@ export async function init(main, data) {
     try {
       await api("/api/files/move", { method: "POST", body: { path: item.rel_path, to_folder: target.trim() } });
       toast("moved", "ok");
-      loadFolder(state.path);
+      folder.refresh();
     } catch (err) {
       errorToast(err, "move failed");
     }
@@ -244,11 +271,11 @@ export async function init(main, data) {
         note.addEventListener("click", async () => {
           note.remove();
           await api(`/api/recycle/${result.recycle_id}/restore`, { method: "POST" }).catch(errorToast);
-          loadFolder(state.path);
+          folder.refresh();
           counts();
         });
       }
-      loadFolder(state.path);
+      folder.refresh();
       counts();
     } catch (err) {
       errorToast(err, "delete failed");
@@ -260,12 +287,12 @@ export async function init(main, data) {
     if (!name) return;
     try {
       await api("/api/files/mkdir", { method: "POST", body: { path: joinPath(state.path, name.trim()) } });
-      loadFolder(state.path);
+      folder.refresh();
     } catch (err) {
       errorToast(err, "cannot create folder");
     }
   });
-  main.querySelector("#refresh").addEventListener("click", () => loadFolder(state.path));
+  main.querySelector("#refresh").addEventListener("click", () => folder.refresh());
 
   // --------------------------------------------------------------- upload
   function uploadOne(file) {
@@ -318,7 +345,7 @@ export async function init(main, data) {
     for (let i = 0; i < list.length; i += 3) {
       await Promise.all(list.slice(i, i + 3).map(uploadOne));
     }
-    loadFolder(state.path);
+    folder.refresh();
     counts();
   }
 
@@ -345,13 +372,16 @@ export async function init(main, data) {
   });
 
   // ---------------------------------------------------------- recycle bin
-  async function loadBin() {
-    try {
-      const result = await api("/api/recycle");
-      main.querySelector("#bin-total").textContent = `${result.items.length} item(s) · ${fmtBytes(result.total_size)}`;
-      clear(els.binRows);
-      binItems.clear();
-      for (const item of result.items) {
+  const bin = pager({
+    after: els.binRows.closest("table"),
+    load: (cursor, signal) => api(`/api/recycle?limit=50${cursorParam(cursor)}`, { signal }),
+    render: (data, first) => {
+      if (first) {
+        main.querySelector("#bin-total").textContent = `${data.total} item(s) · ${fmtBytes(data.total_size)}`;
+        clear(els.binRows);
+        binItems.clear();
+      }
+      for (const item of data.items) {
         binItems.set(String(item.id), item);
         els.binRows.append(h("tr", { dataset: { binId: String(item.id) } },
           h("td", {}, h("span", { class: "flex items-center gap-2" }, kindIcon(item.folder ? "dir" : extensionKind(item.name), 15), item.name)),
@@ -363,11 +393,9 @@ export async function init(main, data) {
             h("button", { type: "button", class: "nyx-btn nyx-btn-sm", onclick: () => restore(item) }, icon("restore-page", { size: 13 }), "restore"),
             h("button", { type: "button", class: "nyx-btn nyx-btn-danger nyx-btn-sm", onclick: () => purge(item) }, icon("delete-forever", { size: 13, color: "f85149" }), "delete forever")))));
       }
-      if (!result.items.length) els.binRows.append(h("tr", {}, h("td", { colspan: "6", class: "text-mute" }, "the recycle bin is empty")));
-    } catch (err) {
-      errorToast(err);
-    }
-  }
+      if (!els.binRows.childElementCount) els.binRows.append(h("tr", {}, h("td", { colspan: "6", class: "text-mute" }, "the recycle bin is empty")));
+    },
+  });
 
   const binItems = new Map();
   const offBinMenu = contextMenu(els.binRows, "tr[data-bin-id]", (tr) => {
@@ -390,7 +418,7 @@ export async function init(main, data) {
     try {
       const result = await api(`/api/recycle/${item.id}/restore`, { method: "POST" });
       toast(`restored to ${result.restored}`, "ok");
-      loadBin();
+      bin.refresh();
       counts();
     } catch (err) {
       errorToast(err, "restore failed");
@@ -403,7 +431,7 @@ export async function init(main, data) {
     try {
       await api(`/api/recycle/${item.id}/purge`, { method: "POST", body: { confirm: "DELETE" } });
       toast("permanently deleted", "warn");
-      loadBin();
+      bin.refresh();
       counts();
     } catch (err) {
       errorToast(err, "delete failed");
@@ -416,7 +444,7 @@ export async function init(main, data) {
     try {
       const result = await api("/api/recycle/empty", { method: "POST", body: { confirm: "DELETE" } });
       toast(`permanently deleted ${result.removed} item(s)`, "warn");
-      loadBin();
+      bin.refresh();
       counts();
     } catch (err) {
       errorToast(err);
@@ -424,11 +452,15 @@ export async function init(main, data) {
   });
 
   // ----------------------------------------------------------- quarantine
-  async function loadQuarantine() {
-    try {
-      const result = await api("/api/files/quarantine");
-      clear(els.qRows);
-      for (const item of result.items) {
+  const quarantine = pager({
+    after: els.qRows.closest("table"),
+    load: (cursor, signal) => api(`/api/files/quarantine?limit=50${cursorParam(cursor)}`, { signal }),
+    render: (data, first) => {
+      if (first) {
+        clear(els.qRows);
+        qItems.clear();
+      }
+      for (const item of data.items) {
         const actions = h("div", { class: "flex justify-end gap-1" });
         if (item.releasable) {
           actions.append(h("button", { type: "button", class: "nyx-btn nyx-btn-sm", onclick: () => release(item) }, icon("unlock", { size: 13 }), "release"));
@@ -436,17 +468,16 @@ export async function init(main, data) {
         actions.append(h("button", { type: "button", class: "nyx-btn nyx-btn-danger nyx-btn-sm", onclick: () => removeQuarantined(item) }, icon("delete-forever", { size: 13, color: "f85149" }), "delete"));
         qItems.set(String(item.id), item);
         els.qRows.append(h("tr", { dataset: { qId: String(item.id) } },
-          h("td", {}, h("div", { class: "font-bold" }, item.name), h("div", { class: "text-[11px] text-mute" }, `→ ${item.intended} · ${fmtBytes(item.size)}`)),
+          h("td", {}, h("div", { class: "font-bold" }, item.name),
+            h("div", { class: "text-[11px] text-mute" }, item.missing ? "no longer on the disk (your antivirus may have removed it)" : `→ ${item.intended} · ${fmtBytes(item.size)}`)),
           h("td", {}, h("span", { class: `nyx-badge ${item.verdict === "infected" ? "nyx-badge-bad" : "nyx-badge-warn"}` }, item.verdict)),
           h("td", { class: "text-[11.5px] text-dim" }, item.findings.join("; ") || "—"),
           h("td", { class: "text-dim" }, fmtRelative(item.scanned_at)),
           h("td", {}, actions)));
       }
-      if (!result.items.length) els.qRows.append(h("tr", {}, h("td", { colspan: "5", class: "text-mute" }, "nothing in quarantine")));
-    } catch (err) {
-      errorToast(err);
-    }
-  }
+      if (!els.qRows.childElementCount) els.qRows.append(h("tr", {}, h("td", { colspan: "5", class: "text-mute" }, "nothing in quarantine")));
+    },
+  });
 
   const qItems = new Map();
   const offQMenu = contextMenu(els.qRows, "tr[data-q-id]", (tr) => {
@@ -454,7 +485,8 @@ export async function init(main, data) {
     if (!item) return [];
     return [
       { label: "copy findings", icon: "copy", action: () => copyText(`${item.name}: ${item.verdict} — ${item.findings.join("; ")}`).then(() => toast("copied", "ok", 1200)) },
-      item.releasable ? { label: "release into the workspace…", icon: "unlock", action: () => release(item) } : { label: "infected files cannot be released", icon: "virus", disabled: true },
+      item.releasable ? { label: "release into the workspace…", icon: "unlock", action: () => release(item) }
+        : { label: item.missing ? "the file is no longer on the disk" : "infected files cannot be released", icon: "virus", disabled: true },
       "-",
       { label: "delete forever…", icon: "delete-forever", danger: true, action: () => removeQuarantined(item) },
     ];
@@ -466,7 +498,7 @@ export async function init(main, data) {
     try {
       const result = await api(`/api/files/quarantine/${item.id}/release`, { method: "POST", body: { confirm: "RELEASE" } });
       toast(`released to ${result.file.rel_path}`, "warn");
-      loadQuarantine();
+      quarantine.refresh();
       counts();
     } catch (err) {
       errorToast(err, "release failed");
@@ -478,7 +510,7 @@ export async function init(main, data) {
     if (!ok) return;
     try {
       await api(`/api/files/quarantine/${item.id}/delete`, { method: "POST", body: { confirm: "DELETE" } });
-      loadQuarantine();
+      quarantine.refresh();
       counts();
     } catch (err) {
       errorToast(err);
@@ -487,14 +519,15 @@ export async function init(main, data) {
 
   async function counts() {
     try {
-      const [bin, quarantine] = await Promise.all([api("/api/recycle"), api("/api/files/quarantine")]);
-      main.querySelector("#bin-count").textContent = bin.items.length ? `(${bin.items.length})` : "";
-      main.querySelector("#q-count").textContent = quarantine.items.length ? `(${quarantine.items.length})` : "";
+      const [inBin, flagged] = await Promise.all([api("/api/recycle?limit=1"), api("/api/files/quarantine?limit=1")]); // the totals come with page 1
+      main.querySelector("#bin-count").textContent = inBin.total ? `(${inBin.total})` : "";
+      main.querySelector("#q-count").textContent = flagged.total ? `(${flagged.total})` : "";
     } catch {
       /* counts are cosmetic */
     }
   }
 
+  const lists = { workspace: folder, recycle: bin, quarantine };
   for (const button of main.querySelectorAll("[data-tab]")) button.addEventListener("click", () => showTab(button.dataset.tab));
   showTab(state.tab);
   counts();
@@ -505,10 +538,10 @@ export async function init(main, data) {
     { keys: "enter", label: "open the selected file or folder", when: () => onWorkspace() && rowOf(document.activeElement) === document.activeElement, action: () => openItem(focusedItem()) },
     { keys: "f2", label: "rename the selected item", when: () => onWorkspace() && !!focusedItem(), action: () => rename(focusedItem()) },
     { keys: "delete", label: "move the selected item to the recycle bin", when: () => onWorkspace() && !!focusedItem(), action: () => trash(focusedItem()) },
-    { keys: "backspace", label: "up one folder", when: () => onWorkspace() && !!state.path, action: () => loadFolder(state.path.includes("/") ? state.path.slice(0, state.path.lastIndexOf("/")) : "") },
+    { keys: "backspace", label: "up one folder", when: () => onWorkspace() && !!state.path, action: () => openFolder(state.path.includes("/") ? state.path.slice(0, state.path.lastIndexOf("/")) : "") },
     { keys: "u", label: "upload files", when: onWorkspace, action: () => els.input.click() },
     { keys: "shift+n", label: "new folder", when: onWorkspace, action: () => main.querySelector("#mkdir").click() },
-    { keys: "r", label: "refresh", action: () => (state.tab === "workspace" ? loadFolder(state.path) : showTab(state.tab)) },
+    { keys: "r", label: "refresh", action: () => lists[state.tab].refresh() },
   ]);
 
   return () => {

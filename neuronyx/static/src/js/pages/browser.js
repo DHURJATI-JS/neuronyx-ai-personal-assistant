@@ -14,6 +14,7 @@ import { renderInto } from "../md.js";
 import { contextMenu, openMenu } from "../contextmenu.js";
 import { register, withHint } from "../shortcuts.js";
 import { effectiveTheme, onThemeChange } from "../theme.js";
+import { cursorParam, pager } from "../pager.js";
 import { pip } from "../pip.js";
 import { LiveLink, LiveView } from "./browser-live.js";
 import { ReadAloud } from "./browser-speech.js";
@@ -26,6 +27,9 @@ const MAX_TABS = 12;
 const MAX_CLOSED = 10;
 const MAX_RECENT = 30;
 const MAX_HISTORY = 50;
+const BAR_MARKS = 14; // bookmarks shown in the bar (the folders come after them)
+const MENU_MARKS = 100; // bookmarks in a folder's menu; the rest is one click away in about:bookmarks
+const MAX_STREAMS = 3; // downloads followed live: a browser opens only 6 connections to a server and the page needs some
 const HOME = "about:home";
 const INTERNAL = { "about:history": "history", "about:bookmarks": "bookmarks", "about:downloads": "downloads", "about:reading-list": "reading" };
 const INTERNAL_TITLES = { history: "History", bookmarks: "Bookmarks", downloads: "Downloads", reading: "Reading list" };
@@ -68,6 +72,26 @@ function savedIdOf(target) {
   return Number.isInteger(id) && id > 0 ? id : -1;
 }
 
+// rows under headings (days, folders), filled page by page: a group that goes on in the next page keeps its heading
+function groupedRows(list) {
+  let key = null;
+  let rows = null;
+  return {
+    clear() {
+      clear(list);
+      key = null;
+    },
+    add(group, label, row) {
+      if (group !== key || !list.contains(rows)) {
+        key = group;
+        rows = h("ul", { class: "nyx-web-rows" });
+        list.append(h("section", {}, h("h2", { class: "nyx-section-title" }, label), rows));
+      }
+      rows.append(row);
+    },
+  };
+}
+
 export async function init(main, data) {
   const $ = (sel) => main.querySelector(sel);
   const els = {
@@ -89,10 +113,11 @@ export async function init(main, data) {
   let disposed = false;
   const tabs = [];
   const closed = (storage.get(CLOSED_KEY, []) || []).filter((t) => t && Array.isArray(t.history)).slice(-MAX_CLOSED);
-  const marks = { list: [], byUrl: new Map() };
-  const downloads = { list: [], streams: new Map(), timer: null };
+  const views = {}; // the internal pages (history, bookmarks, ...): built once, shown again as they were left
+  const marks = { bar: [], folders: [], total: 0, rows: new Map(), open: "" }; // rows: the loaded pages of about:bookmarks
+  const downloads = { running: new Map(), more: false, rows: new Map(), streams: new Map(), timer: null, seq: 0 }; // rows: the same
   const suggest = { items: [], index: -1, timer: null, seq: 0 };
-  const reading = { counts: { unread: 0, read: 0, total: 0 }, view: "unread", sort: "newest", query: "", items: [], selected: new Set(), list: null, bulk: null, meta: null, focus: 0, seq: 0 };
+  const reading = { counts: { unread: 0, read: 0, total: 0 }, view: "unread", sort: "newest", query: "", items: [], selected: new Set(), list: null, bulk: null, meta: null, focus: 0, hadFocus: false };
   const progress = { tab: null, timer: null, since: 0 }; // pending reading-position save of a saved copy
   const aa = { pop: null, preview: null, controls: null };
   let reader = loadReader();
@@ -223,35 +248,29 @@ export async function init(main, data) {
   }
 
   // ------------------------------------------------------------ bookmarks
+  // There can be thousands, so the page never holds all of them: the bar gets its first bookmarks and the folder names,
+  // a folder's menu and the star ask for what they show, about:bookmarks is paged.
   async function loadMarks() {
     try {
-      const result = await api("/api/browser/bookmarks");
-      marks.list = result.bookmarks || [];
-      marks.byUrl = new Map(marks.list.map((m) => [m.url, m]));
+      const [bar, folders] = await Promise.all([api(`/api/browser/bookmarks?folder=&limit=${BAR_MARKS}`), api("/api/browser/bookmarks/folders?limit=200")]);
+      marks.bar = bar.bookmarks || [];
+      marks.folders = folders.folders || [];
+      marks.total = folders.total || 0;
     } catch (err) {
       console.debug(err);
     }
     renderBar();
-    updateStar();
-    const tab = active();
-    if (tab && tab.page && tab.page.kind === "internal" && tab.page.name === "bookmarks") renderInternal(tab);
+    if (views.bookmarks) views.bookmarks.paintFolders();
   }
-
-  const folders = () => Array.from(new Set(marks.list.map((m) => m.folder).filter(Boolean))).sort((a, b) => a.localeCompare(b));
 
   function renderBar() {
     clear(els.bar);
-    const root = marks.list.filter((m) => !m.folder).slice(0, 14);
-    for (const mark of root) {
+    for (const mark of marks.bar) {
       els.bar.append(h("a", { href: mark.url, class: "nyx-web-mark", title: `${mark.title}\n${mark.url}`, dataset: { url: mark.url, id: String(mark.id) } }, mark.title || hostOf(mark.url)));
     }
-    for (const folder of folders()) {
+    for (const folder of marks.folders) {
       const button = h("button", { type: "button", class: "nyx-web-mark is-folder", "aria-haspopup": "menu" }, `▸ ${folder}`);
-      button.addEventListener("click", () => {
-        const rect = button.getBoundingClientRect();
-        openMenu(marks.list.filter((m) => m.folder === folder).map((m) => ({ label: m.title || m.url, action: () => load(active(), m.url) })),
-          rect.left, rect.bottom + 2, { trigger: button, title: folder });
-      });
+      button.addEventListener("click", () => folderMenu(folder, button));
       els.bar.append(button);
     }
     const all = h("button", { type: "button", class: "nyx-web-mark is-all", title: withHint("all bookmarks", "shift+b") }, "all bookmarks");
@@ -260,14 +279,57 @@ export async function init(main, data) {
     els.bar.hidden = false;
   }
 
+  async function folderMenu(folder, button) {
+    const rect = button.getBoundingClientRect();
+    try {
+      const page = await api(`/api/browser/bookmarks?limit=${MENU_MARKS}&folder=${encodeURIComponent(folder)}`);
+      const items = page.bookmarks.map((m) => ({ label: m.title || m.url, action: () => load(active(), m.url) }));
+      if (page.next_cursor) {
+        items.unshift({ label: "show the whole folder…", icon: "bookmark", action: () => {
+          marks.open = folder;
+          openInternal("about:bookmarks");
+        } }, "-");
+      }
+      openMenu(items, rect.left, rect.bottom + 2, { trigger: button, title: folder });
+    } catch (err) {
+      errorToast(err);
+    }
+  }
+
+  // a POST: the address of a private tab must not end up in an access log
+  const findMark = async (url) => (await api("/api/browser/bookmarks/lookup", { method: "POST", body: { url } })).bookmark;
+
+  // the bookmark of the page a tab shows; null = none, or not known yet (then the star is painted again with the answer)
+  function markOf(tab) {
+    const url = pageUrl(tab);
+    if (!url) return null;
+    if (!tab.mark || tab.mark.url !== url) {
+      const asked = { url, row: null };
+      tab.mark = asked;
+      findMark(url).then((row) => {
+        if (tab.mark !== asked) return; // another page by now, or just bookmarked
+        asked.row = row;
+        if (row && tab.id === activeId) updateStar();
+      }).catch((err) => console.debug(err));
+    }
+    return tab.mark.row;
+  }
+
   function updateStar() {
     const url = pageUrl(active());
-    const mark = url ? marks.byUrl.get(url) : null;
+    const mark = markOf(active());
     els.star.disabled = !url;
     els.star.textContent = mark ? "★" : "☆";
     els.star.classList.toggle("is-on", !!mark);
     els.star.setAttribute("aria-pressed", String(!!mark));
     els.star.title = mark ? `${withHint("edit bookmark", "b")} · bookmarked in ${mark.folder || "the bookmarks bar"}` : withHint("bookmark this page", "b");
+  }
+
+  // a bookmark was added or changed (row) or removed (null): the star of every tab with this page, and the bar
+  function noteMark(url, row) {
+    for (const tab of tabs) if (tab.mark && tab.mark.url === url) tab.mark = { url, row };
+    updateStar();
+    return loadMarks();
   }
 
   function summaryFor(tab, url) {
@@ -276,10 +338,16 @@ export async function init(main, data) {
   }
 
   async function editBookmark(url, title) {
-    const existing = marks.byUrl.get(url);
+    let existing = null;
+    try {
+      existing = await findMark(url); // as it is now: the star and the lists may be older
+    } catch (err) {
+      errorToast(err);
+      return null;
+    }
     const titleInput = h("input", { class: "nyx-input", maxlength: "300", "aria-label": "bookmark name" });
     titleInput.value = existing ? existing.title : title || url;
-    const list = h("datalist", { id: "web-folders" }, folders().map((f) => h("option", { value: f })));
+    const list = h("datalist", { id: "web-folders" }, marks.folders.map((f) => h("option", { value: f })));
     const folderInput = h("input", { class: "nyx-input", maxlength: "80", list: "web-folders", placeholder: "empty = bookmarks bar", "aria-label": "folder" });
     folderInput.value = existing ? existing.folder : "";
     const body = h("div", { class: "space-y-2" },
@@ -293,12 +361,14 @@ export async function init(main, data) {
     if (choice !== "save") return null;
     try {
       const summary = summaryFor(active(), url);
-      await api("/api/browser/bookmarks", { method: "POST", body: { url, title: titleInput.value, folder: folderInput.value, ...(summary ? { summary } : {}) } });
+      const saved = await api("/api/browser/bookmarks", { method: "POST", body: { url, title: titleInput.value, folder: folderInput.value, ...(summary ? { summary } : {}) } });
       toast(existing ? "bookmark saved" : "bookmarked", "ok", 1600);
+      if (onPage("bookmarks")) views.bookmarks.pages.refresh(); // it may belong somewhere else now
+      return noteMark(url, saved);
     } catch (err) {
       errorToast(err, "bookmark not saved");
+      return null;
     }
-    return loadMarks();
   }
 
   async function removeBookmark(mark) {
@@ -308,46 +378,45 @@ export async function init(main, data) {
       toast("bookmark removed", "ok", 1600);
     } catch (err) {
       errorToast(err);
+      if (err.status !== 404) return null; // 404: it is gone already, so the lists must lose it too
     }
-    return loadMarks();
+    if (marks.rows.delete(mark.id)) dropRow(views.bookmarks, views.bookmarks.list.querySelector(`.nyx-web-brow[data-id="${mark.id}"]`));
+    return noteMark(mark.url, null);
   }
 
   async function toggleBookmark() {
     const tab = active();
     const url = pageUrl(tab);
     if (!url) return;
-    const mark = marks.byUrl.get(url);
-    if (mark) {
-      await removeBookmark(mark);
-      return;
-    }
+    const title = titleOf(tab) || url;
+    const summary = summaryFor(tab, url);
     try {
-      const summary = summaryFor(tab, url);
-      await api("/api/browser/bookmarks", { method: "POST", body: { url, title: titleOf(tab) || url, ...(summary ? { summary } : {}) } });
+      const mark = await findMark(url);
+      if (mark) {
+        await removeBookmark(mark);
+        return;
+      }
+      const saved = await api("/api/browser/bookmarks", { method: "POST", body: { url, title, ...(summary ? { summary } : {}) } });
       toast("bookmarked — press B again to remove, or click ★ to edit", "ok", 2400);
+      await noteMark(url, saved);
     } catch (err) {
       errorToast(err, "bookmark not saved");
     }
-    await loadMarks();
   }
 
   // ------------------------------------------------------------ downloads
-  function activeDownloads() {
-    return downloads.list.filter((d) => d.active).length;
-  }
-
   function paintIndicator() {
-    const count = activeDownloads();
-    els.dlCount.hidden = count === 0;
-    els.dlCount.textContent = String(count);
-    els.dl.title = withHint(count ? `downloads (${count} running)` : "downloads", "shift+d");
+    const count = `${downloads.running.size}${downloads.more ? "+" : ""}`;
+    els.dlCount.hidden = downloads.running.size === 0;
+    els.dlCount.textContent = count;
+    els.dl.title = withHint(downloads.running.size ? `downloads (${count} running)` : "downloads", "shift+d");
   }
 
   function watchDownload(row) {
-    if (!row.active || !row.job_id || downloads.streams.has(row.id)) return;
+    if (!row.active || !row.job_id || downloads.streams.has(row.id) || downloads.streams.size >= MAX_STREAMS) return;
     const stream = new JobStream(row.job_id, {
       progress: (d) => {
-        const item = downloads.list.find((x) => x.id === row.id);
+        const item = downloads.rows.get(row.id);
         if (!item) return;
         item.progress = d.pct;
         item.note = d.note || "";
@@ -355,25 +424,61 @@ export async function init(main, data) {
       },
       end: () => {
         downloads.streams.delete(row.id);
-        refreshDownloads();
+        pollDownloads();
       },
     });
     downloads.streams.set(row.id, stream);
   }
 
-  async function refreshDownloads() {
-    if (disposed) return;
-    try {
-      downloads.list = (await api("/api/browser/downloads?limit=200")).downloads || [];
-    } catch (err) {
-      console.debug(err);
+  // the state of one download now: the badge, its live progress, and its row in whatever page of the list it is
+  function showDownload(row) {
+    if (row.active) downloads.running.set(row.id, row);
+    else downloads.running.delete(row.id);
+    watchDownload(row);
+    paintIndicator();
+    const old = downloads.rows.get(row.id);
+    if (!old) return;
+    if (row.active) row.note = old.note;
+    downloads.rows.set(row.id, row);
+    if (row.status === old.status) {
+      paintDownloadRow(row);
       return;
     }
-    for (const row of downloads.list) watchDownload(row);
-    paintIndicator();
-    const tab = active();
-    if (tab && tab.page && tab.page.kind === "internal" && tab.page.name === "downloads") renderInternal(tab);
+    const el = downloadEl(row.id);
+    const fresh = downloadRow(row);
+    const focused = el.contains(document.activeElement);
+    el.replaceWith(fresh);
+    if (focused && fresh.querySelector("button, a")) fresh.querySelector("button, a").focus();
   }
+
+  function forgetDownload(id) {
+    downloads.running.delete(id);
+    paintIndicator();
+    if (downloads.rows.delete(id)) dropRow(views.downloads, downloadEl(id));
+  }
+
+  // Only what is running, and each download that has just ended once: the loaded pages are not fetched again for this.
+  async function pollDownloads() {
+    if (disposed) return;
+    const seq = ++downloads.seq;
+    try {
+      const page = await api("/api/browser/downloads?active=true&limit=200");
+      if (disposed || seq !== downloads.seq) return; // a newer answer is on its way
+      const running = new Set(page.downloads.map((row) => row.id));
+      const ended = Array.from(downloads.running.keys()).filter((id) => !running.has(id)).slice(0, 20);
+      downloads.more = !!page.next_cursor;
+      page.downloads.forEach(showDownload);
+      paintIndicator();
+      await Promise.all(ended.map((id) => api(`/api/browser/downloads/${id}`).then(showDownload, (err) => {
+        if (err.status === 404) forgetDownload(id); // removed in another window
+      })));
+    } catch (err) {
+      console.debug(err);
+    }
+  }
+
+  // something new may be in the list: the running ones and, if it is on screen, the pages loaded so far
+  const refreshDownloads = () => Promise.all([pollDownloads(), onPage("downloads") ? views.downloads.pages.refresh() : null]);
 
   async function startDownload(url, kind = "file", filename = "") {
     try {
@@ -389,13 +494,18 @@ export async function init(main, data) {
 
   async function downloadAction(row, action) {
     try {
-      if (action === "cancel") await api(`/api/browser/downloads/${row.id}/cancel`, { method: "POST" });
-      else if (action === "retry") await api(`/api/browser/downloads/${row.id}/retry`, { method: "POST" });
-      else if (action === "remove") await api(`/api/browser/downloads/${row.id}`, { method: "DELETE" });
-      else if (action === "clear") await api("/api/browser/downloads/clear", { method: "POST" });
+      if (action === "remove") {
+        await api(`/api/browser/downloads/${row.id}`, { method: "DELETE" });
+        forgetDownload(row.id);
+      } else showDownload(await api(`/api/browser/downloads/${row.id}/${action}`, { method: "POST" })); // cancel, retry
     } catch (err) {
       errorToast(err);
+      await refreshDownloads(); // it has changed meanwhile
     }
+  }
+
+  async function clearDownloads() {
+    await api("/api/browser/downloads/clear", { method: "POST" }).catch(errorToast);
     await refreshDownloads();
   }
 
@@ -925,10 +1035,11 @@ export async function init(main, data) {
     paintLater();
   }
 
-  function readingShown() {
+  function onPage(name) { // is this internal page (history, bookmarks, ...) what the active tab shows?
     const tab = active();
-    return !!(tab && tab.page && tab.page.kind === "internal" && tab.page.name === "reading");
+    return !!(tab && tab.page && tab.page.kind === "internal" && tab.page.name === name);
   }
+  const readingShown = () => onPage("reading");
 
   async function saveForLater(url = pageUrl(active()), tab = active()) {
     if (!url) return null;
@@ -1060,10 +1171,7 @@ export async function init(main, data) {
     bar.append(h("span", { class: "mr-1 text-fg" }, `${ids.length} selected`),
       button("mark read", () => bulkRead(ids, true)), button("mark unread", () => bulkRead(ids, false)),
       button("remove…", () => removeItems(ids, { confirmFirst: true }), "nyx-btn-danger"),
-      button("select none", () => {
-        reading.selected.clear();
-        paintReadingRows();
-      }, "nyx-btn-ghost"));
+      button("select none", () => ids.forEach((id) => toggleSelected(id, false)), "nyx-btn-ghost"));
   }
 
   function readingRow(item) {
@@ -1079,8 +1187,15 @@ export async function init(main, data) {
     if (item.summary) {
       const body = h("div", { class: "nyx-md" });
       summary = h("details", { class: "nyx-web-rsum" }, h("summary", { tabindex: "-1" }, "AI summary"), body);
-      summary.addEventListener("toggle", () => {
-        if (summary.open && !body.firstChild) renderInto(body, item.summary);
+      summary.addEventListener("toggle", async () => {
+        if (!summary.open || body.firstChild) return;
+        renderInto(body, item.summary);
+        if (!item.summary_cut) return;
+        try { // a list only has the beginning of a long one
+          renderInto(body, (await api(`/api/browser/reading-list/${item.id}`)).summary);
+        } catch (err) {
+          errorToast(err);
+        }
       });
     }
     const state = item.read ? "read" : pct ? `${pct}% read` : "unread";
@@ -1098,40 +1213,33 @@ export async function init(main, data) {
     h("div", { class: "flex flex-none items-center gap-1" }, toggle, remove));
   }
 
-  function paintReadingRows() {
-    const list = reading.list;
-    if (!list) return;
-    clear(list);
-    for (const item of reading.items) list.append(readingRow(item));
-    if (!reading.items.length) {
-      list.append(h("li", { class: "text-mute" }, reading.query.trim() ? "nothing matches"
-        : reading.view === "read" ? "nothing read yet" : "nothing saved yet: press Shift+S on a page to save it for later"));
-    }
+  function settleRows() { // after one or more pages were added: one row in the tab order, the focus where it was
     const rows = rowsOf();
     reading.focus = Math.min(reading.focus, Math.max(0, rows.length - 1));
     if (rows[reading.focus]) rows[reading.focus].setAttribute("tabindex", "0");
+    if (reading.hadFocus) focusRow(reading.focus);
+    reading.hadFocus = false;
     paintBulk();
   }
 
-  async function refreshReadingList() {
-    const list = reading.list;
-    if (!list || !list.isConnected) return;
-    const seq = ++reading.seq;
-    let result;
-    try {
-      const query = new URLSearchParams({ view: reading.view, sort: reading.sort, q: reading.query.trim() });
-      result = await api(`/api/browser/reading-list?${query}`);
-    } catch (err) {
-      clear(list).append(h("li", { class: "text-bad" }, err.message));
-      return;
+  function addReadingRows(page, first) {
+    if (first) {
+      reading.hadFocus = reading.list.contains(document.activeElement);
+      reading.items = [];
+      clear(reading.list);
     }
-    if (seq !== reading.seq || !list.isConnected) return;
-    const hadFocus = list.contains(document.activeElement);
-    reading.items = result.items || [];
-    setCounts(result.counts);
-    paintReadingRows();
-    if (hadFocus) focusRow(reading.focus);
+    reading.items.push(...page.items);
+    reading.list.append(...page.items.map(readingRow));
+    if (!reading.items.length) {
+      reading.list.append(h("li", { class: "text-mute" }, reading.query.trim() ? "nothing matches"
+        : reading.view === "read" ? "nothing read yet" : "nothing saved yet: press Shift+S on a page to save it for later"));
+    }
+    setCounts(page.counts);
+    queueMicrotask(settleRows); // a refresh adds several pages in one go
   }
+
+  // after a change: the pages loaded so far once more, in place
+  const refreshReadingList = () => views.reading.pages.refresh();
 
   function onReadingKey(event) {
     const row = event.target.closest(".nyx-web-rrow");
@@ -1143,7 +1251,8 @@ export async function init(main, data) {
     const onRow = event.target === row;
     const many = reading.selected.size > 1 && reading.selected.has(item.id);
     let handled = true;
-    if (event.key === "ArrowDown") focusRow(index + 1);
+    if (event.key === "ArrowDown" && index === rows.length - 1) views.reading.pages.more().catch(() => null).then(() => focusRow(index + 1));
+    else if (event.key === "ArrowDown") focusRow(index + 1);
     else if (event.key === "ArrowUp") focusRow(index - 1);
     else if (event.key === "Home") focusRow(0);
     else if (event.key === "End") focusRow(rows.length - 1);
@@ -1161,8 +1270,9 @@ export async function init(main, data) {
     }
   }
 
-  function renderReading() {
+  function buildReading() {
     const box = h("div", { class: "nyx-web-internal", id: "web-reading" });
+    const restart = () => pages.reset(); // another filter, order or search
     const search = h("input", { class: "nyx-input !w-56", type: "search", placeholder: "search the reading list…", "aria-label": "search the reading list" });
     search.value = reading.query;
     let timer = null;
@@ -1170,7 +1280,7 @@ export async function init(main, data) {
       clearTimeout(timer);
       timer = setTimeout(() => {
         reading.query = search.value;
-        refreshReadingList();
+        restart();
       }, 200);
     });
     const filter = h("div", { class: "nyx-web-filter", role: "group", "aria-label": "show" });
@@ -1181,7 +1291,7 @@ export async function init(main, data) {
         reading.selected.clear();
         reading.focus = 0;
         for (const other of filter.children) other.setAttribute("aria-pressed", String(other.dataset.view === view));
-        refreshReadingList();
+        restart();
       });
       filter.append(b);
     }
@@ -1189,7 +1299,7 @@ export async function init(main, data) {
     sort.value = reading.sort;
     sort.addEventListener("change", () => {
       reading.sort = sort.value;
-      refreshReadingList();
+      restart();
     });
     const clearButton = h("button", { type: "button", class: "nyx-btn nyx-btn-sm nyx-btn-ghost", id: "web-rl-clear" }, "clear read items");
     clearButton.addEventListener("click", clearRead);
@@ -1209,9 +1319,19 @@ export async function init(main, data) {
       h("div", { class: "flex flex-wrap items-center gap-2" }, filter, sort, search, clearButton),
       reading.bulk, reading.list,
       h("p", { class: "text-[11px] text-mute" }, "In the list: ↑ ↓ move · Enter open the saved copy · Shift+Enter the live page in a new tab · Space select · M read / unread · Del remove · Shift+F10 menu"));
-    clear(els.view).append(box);
-    setCounts(reading.counts);
-    refreshReadingList();
+    const pages = pager({
+      after: reading.list,
+      load: (cursor, signal) => {
+        const query = new URLSearchParams({ limit: "50", view: reading.view, sort: reading.sort, q: reading.query.trim() });
+        return api(`/api/browser/reading-list?${query}${cursorParam(cursor)}`, { signal });
+      },
+      render: addReadingRows,
+    });
+    return { box, list: reading.list, pages,
+      opened() {
+        reading.focus = 0;
+      },
+      shown: () => setCounts(reading.counts) };
   }
 
   function savedLabel(page) {
@@ -1425,9 +1545,39 @@ export async function init(main, data) {
     return h("a", { href: url, class: "nyx-web-row-link", title: url }, title || url);
   }
 
-  async function renderHistory(tab, query = "") {
+  function dropRow(view, row) { // a deleted row; its heading goes with the last one below it
+    const group = row.parentNode;
+    if (!group) return;
+    row.remove();
+    if (group !== view.list && !group.firstChild) group.parentNode.remove();
+    if (!view.list.querySelector("li")) view.pages.refresh(); // none of the loaded rows is left: what comes next, if anything
+  }
+
+  async function deleteVisit(row) {
+    try {
+      await api(`/api/browser/history/${row.dataset.id}`, { method: "DELETE" });
+    } catch (err) {
+      if (err.status !== 404) { // 404: it is gone already
+        errorToast(err);
+        return;
+      }
+    }
+    dropRow(views.history, row);
+  }
+
+  function visitRow(visit) {
+    const remove = h("button", { type: "button", class: "nyx-web-row-x", "aria-label": `delete ${visit.title} from history` }, "×");
+    remove.addEventListener("click", () => deleteVisit(row));
+    const row = h("li", { class: "nyx-web-hrow", dataset: { id: String(visit.id), url: visit.url, title: visit.title } },
+      h("span", { class: "nyx-web-row-time" }, timeOf(visit.last_visit)),
+      h("div", { class: "min-w-0 flex-1" }, rowLink(visit.url, visit.title), h("div", { class: "nyx-web-row-sub" }, `${hostOf(visit.url)}${visit.visits > 1 ? ` · ${visit.visits} visits` : ""}`)),
+      remove);
+    return row;
+  }
+
+  function buildHistory() {
     const box = h("div", { class: "nyx-web-internal" });
-    const search = h("input", { class: "nyx-input", type: "search", placeholder: "search history…", "aria-label": "search history", value: query });
+    const search = h("input", { class: "nyx-input", type: "search", placeholder: "search history…", "aria-label": "search history" });
     const ranges = [["hour", "last hour"], ["today", "today"], ["all", "everything"]].map(([range, label]) => {
       const button = h("button", { type: "button", class: "nyx-btn nyx-btn-sm nyx-btn-ghost" }, `clear ${label}`);
       button.addEventListener("click", async () => {
@@ -1438,61 +1588,54 @@ export async function init(main, data) {
         } catch (err) {
           errorToast(err);
         }
-        renderHistory(tab, search.value);
+        pages.refresh();
       });
       return button;
     });
-    const list = h("div", { class: "space-y-3", id: "web-history-list" }, h("p", { class: "text-mute" }, "loading…"));
+    const list = h("div", { class: "space-y-3", id: "web-history-list" });
     box.append(h("header", { class: "nyx-web-head" }, h("h1", { class: "nyx-web-title" }, "History"),
       h("div", { class: "nyx-web-meta" }, "pages you opened (never private tabs) · stored on your NEURONYX server")),
     h("div", { class: "flex flex-wrap items-center gap-2" }, search, ...ranges), list);
+    let query = "";
+    const days = groupedRows(list);
+    const pages = pager({
+      after: list,
+      load: (cursor, signal) => api(`/api/browser/history?limit=50&q=${encodeURIComponent(query)}${cursorParam(cursor)}`, { signal }),
+      render: (page, first) => {
+        if (first) days.clear();
+        for (const visit of page.visits) days.add(dayKey(visit.last_visit), dayLabel(visit.last_visit), visitRow(visit));
+        if (first && !page.visits.length) list.append(h("p", { class: "text-mute" }, query ? "nothing matches" : "no history yet"));
+      },
+    });
     let timer = null;
     search.addEventListener("input", () => {
       clearTimeout(timer);
-      timer = setTimeout(() => renderHistoryList(list, search.value), 200);
+      timer = setTimeout(() => {
+        query = search.value.trim();
+        pages.reset();
+      }, 200);
     });
-    clear(els.view).append(box);
-    await renderHistoryList(list, query);
-    if (query) search.focus();
+    return { box, list, pages,
+      opened() {
+        clearTimeout(timer);
+        search.value = "";
+        query = "";
+      } };
   }
 
-  async function renderHistoryList(list, query) {
-    let visits = [];
-    try {
-      visits = (await api(`/api/browser/history?limit=400&q=${encodeURIComponent(query.trim())}`)).visits || [];
-    } catch (err) {
-      clear(list).append(h("p", { class: "text-bad" }, err.message));
-      return;
-    }
-    clear(list);
-    if (!visits.length) list.append(h("p", { class: "text-mute" }, query ? "nothing matches" : "no history yet"));
-    let group = null;
-    let label = "";
-    for (const visit of visits) {
-      const day = dayLabel(visit.last_visit);
-      if (day !== label) {
-        label = day;
-        group = h("ul", { class: "nyx-web-rows" });
-        list.append(h("section", {}, h("h2", { class: "nyx-section-title" }, day), group));
-      }
-      const remove = h("button", { type: "button", class: "nyx-web-row-x", "aria-label": `delete ${visit.title} from history` }, "×");
-      remove.addEventListener("click", async () => {
-        try {
-          await api(`/api/browser/history/${visit.id}`, { method: "DELETE" });
-          row.remove();
-        } catch (err) {
-          errorToast(err);
-        }
-      });
-      const row = h("li", { class: "nyx-web-hrow", dataset: { id: String(visit.id), url: visit.url, title: visit.title } },
-        h("span", { class: "nyx-web-row-time" }, timeOf(visit.last_visit)),
-        h("div", { class: "min-w-0 flex-1" }, rowLink(visit.url, visit.title), h("div", { class: "nyx-web-row-sub" }, `${hostOf(visit.url)}${visit.visits > 1 ? ` · ${visit.visits} visits` : ""}`)),
-        remove);
-      group.append(row);
-    }
+  function bookmarkRow(mark) {
+    const edit = h("button", { type: "button", class: "nyx-btn nyx-btn-ghost nyx-btn-sm !px-1.5", "aria-label": `edit ${mark.title}` }, "edit");
+    edit.addEventListener("click", () => editBookmark(mark.url, mark.title));
+    const remove = h("button", { type: "button", class: "nyx-web-row-x", "aria-label": `delete bookmark ${mark.title}` }, "×");
+    remove.addEventListener("click", () => removeBookmark(mark));
+    return h("li", { class: "nyx-web-brow", dataset: { id: String(mark.id), url: mark.url, title: mark.title } },
+      h("span", { class: "nyx-web-row-time" }, "★"),
+      h("div", { class: "min-w-0 flex-1" }, rowLink(mark.url, mark.title),
+        h("div", { class: "nyx-web-row-sub" }, hostOf(mark.url), mark.summary ? h("span", { class: "nyx-badge ml-1.5" }, "summary") : null)),
+      edit, remove);
   }
 
-  function renderBookmarks() {
+  function buildBookmarks() {
     const box = h("div", { class: "nyx-web-internal" });
     const file = h("input", { type: "file", accept: ".html,.htm,text/html", class: "hidden", "aria-label": "bookmarks file" });
     const importButton = h("button", { type: "button", class: "nyx-btn nyx-btn-sm" }, "import (browser bookmarks .html)");
@@ -1509,33 +1652,67 @@ export async function init(main, data) {
         errorToast(err, "import failed");
       }
       file.value = "";
+      for (const tab of tabs) tab.mark = null; // any page may be bookmarked now
+      updateStar();
       loadMarks();
+      pages.refresh();
     });
-    box.append(h("header", { class: "nyx-web-head" }, h("h1", { class: "nyx-web-title" }, "Bookmarks"),
-      h("div", { class: "nyx-web-meta" }, `${marks.list.length} bookmark(s) · folders are one level deep · an empty folder means the bookmarks bar`)),
-    h("div", { class: "flex flex-wrap gap-2" },
-      h("a", { href: "/api/browser/bookmarks/export", class: "nyx-btn nyx-btn-sm", download: "", "data-no-pjax": "" }, "export (.html, works in every browser)"),
-      importButton, file));
-    const groups = [["", "Bookmarks bar"], ...folders().map((f) => [f, f])];
-    for (const [folder, label] of groups) {
-      const items = marks.list.filter((m) => m.folder === folder);
-      if (!items.length && folder) continue;
-      const list = h("ul", { class: "nyx-web-rows" });
-      for (const mark of items) {
-        const edit = h("button", { type: "button", class: "nyx-btn nyx-btn-ghost nyx-btn-sm !px-1.5", "aria-label": `edit ${mark.title}` }, "edit");
-        edit.addEventListener("click", () => editBookmark(mark.url, mark.title));
-        const remove = h("button", { type: "button", class: "nyx-web-row-x", "aria-label": `delete bookmark ${mark.title}` }, "×");
-        remove.addEventListener("click", () => removeBookmark(mark));
-        list.append(h("li", { class: "nyx-web-brow", dataset: { id: String(mark.id), url: mark.url, title: mark.title } },
-          h("span", { class: "nyx-web-row-time" }, "★"),
-          h("div", { class: "min-w-0 flex-1" }, rowLink(mark.url, mark.title),
-            h("div", { class: "nyx-web-row-sub" }, hostOf(mark.url), mark.summary ? h("span", { class: "nyx-badge ml-1.5" }, "summary") : null)),
-          edit, remove));
-      }
-      if (!items.length) list.append(h("li", { class: "text-mute" }, "nothing here yet — press B on a page"));
-      box.append(h("section", {}, h("h2", { class: "nyx-section-title" }, label), list));
+    const meta = h("div", { class: "nyx-web-meta" });
+    const search = h("input", { class: "nyx-input !w-56", type: "search", placeholder: "search bookmarks…", "aria-label": "search bookmarks" });
+    const folder = h("select", { class: "nyx-input !w-auto max-w-[14rem]", "aria-label": "folder" }); // "" = all, "/" = the bar, "/name"
+    const list = h("div", { class: "space-y-4", id: "web-marks-list" });
+    box.append(h("header", { class: "nyx-web-head" }, h("h1", { class: "nyx-web-title" }, "Bookmarks"), meta),
+      h("div", { class: "flex flex-wrap items-center gap-2" }, search, folder,
+        h("a", { href: "/api/browser/bookmarks/export", class: "nyx-btn nyx-btn-sm", download: "", "data-no-pjax": "" }, "export (.html, works in every browser)"),
+        importButton, file), list);
+    let query = "";
+    const groups = groupedRows(list);
+    const pages = pager({
+      after: list,
+      load: (cursor, signal) => {
+        const only = folder.value ? `&folder=${encodeURIComponent(folder.value.slice(1))}` : "";
+        return api(`/api/browser/bookmarks?limit=50&q=${encodeURIComponent(query)}${only}${cursorParam(cursor)}`, { signal });
+      },
+      render: (page, first) => {
+        if (first) {
+          groups.clear();
+          marks.rows.clear();
+          if (!query && !folder.value && !(page.bookmarks.length && !page.bookmarks[0].folder)) {
+            groups.add("", "Bookmarks bar", h("li", { class: "text-mute" }, "nothing here yet — press B on a page"));
+          } else if (!page.bookmarks.length) list.append(h("p", { class: "text-mute" }, query ? "nothing matches" : "nothing in this folder"));
+        }
+        for (const mark of page.bookmarks) {
+          marks.rows.set(mark.id, mark);
+          groups.add(mark.folder, mark.folder || "Bookmarks bar", bookmarkRow(mark));
+        }
+      },
+    });
+    let timer = null;
+    search.addEventListener("input", () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        query = search.value.trim();
+        pages.reset();
+      }, 200);
+    });
+    folder.addEventListener("change", () => pages.reset());
+    function paintFolders(chosen = folder.value) {
+      const name = chosen.slice(1);
+      const names = name && !marks.folders.includes(name) ? [...marks.folders, name] : marks.folders;
+      clear(folder).append(h("option", { value: "" }, "all folders"), h("option", { value: "/" }, "bookmarks bar"), ...names.map((f) => h("option", { value: `/${f}` }, f)));
+      folder.value = chosen;
+      meta.textContent = `${marks.total} bookmark(s) · folders are one level deep · an empty folder means the bookmarks bar`;
     }
-    clear(els.view).append(box);
+    return { box, list, pages, paintFolders,
+      opened() {
+        clearTimeout(timer);
+        search.value = "";
+        query = "";
+        paintFolders(marks.open ? `/${marks.open}` : "");
+        marks.open = "";
+        marks.rows.clear();
+      },
+      shown: loadMarks };
   }
 
   function statusChip(row) {
@@ -1543,13 +1720,15 @@ export async function init(main, data) {
     return h("span", { class: `nyx-badge ${cls}` }, row.status);
   }
 
+  const downloadEl = (id) => views.downloads.list.querySelector(`.nyx-web-drow[data-id="${id}"]`);
+
   function paintDownloadRow(row) {
-    const el = els.view.querySelector(`.nyx-web-drow[data-id="${row.id}"]`);
-    if (!el) return;
+    const el = downloadEl(row.id);
     const bar = el.querySelector(".nyx-progress > span");
     if (bar) bar.style.width = `${Math.max(3, row.progress || 0)}%`;
     const note = el.querySelector(".nyx-web-dl-note");
     if (note && row.note) note.textContent = row.note;
+    el.querySelector(".nyx-web-row-sub").textContent = downloadSub(row);
   }
 
   function downloadButtons(row) {
@@ -1568,37 +1747,69 @@ export async function init(main, data) {
     return out;
   }
 
-  function renderDownloads() {
-    const box = h("div", { class: "nyx-web-internal" });
-    const clearButton = h("button", { type: "button", class: "nyx-btn nyx-btn-sm nyx-btn-ghost" }, "clear finished");
-    clearButton.addEventListener("click", () => downloadAction({ id: 0 }, "clear"));
-    box.append(h("header", { class: "nyx-web-head" }, h("h1", { class: "nyx-web-title" }, "Downloads"),
-      h("div", { class: "nyx-web-meta" }, "malware-scanned into workspace/downloads · removing a row keeps the file (delete it in Files → recycle bin)")),
-    h("div", { class: "flex gap-2" }, clearButton));
-    const list = h("ul", { class: "nyx-web-rows" });
-    for (const row of downloads.list) {
-      const size = row.total ? `${fmtBytes(row.size || 0)} of ${fmtBytes(row.total)}` : row.size ? fmtBytes(row.size) : "";
-      list.append(h("li", { class: "nyx-web-drow", dataset: { id: String(row.id) } },
-        h("div", { class: "min-w-0 flex-1 space-y-1" },
-          h("div", { class: "flex items-center gap-2" }, h("strong", { class: "truncate" }, row.filename || hostOf(row.url) || row.url), statusChip(row),
-            row.kind !== "file" ? h("span", { class: "nyx-badge" }, row.kind === "page" ? "page (.md)" : "page (.html)") : null),
-          h("div", { class: "nyx-web-row-sub truncate", title: row.url }, `${hostOf(row.url)} · ${fmtRelative(row.created_at)}${size ? ` · ${size}` : ""}`),
-          row.active ? h("div", { class: "nyx-progress" }, h("span", { style: { width: `${Math.max(3, row.progress || 0)}%` } })) : null,
-          row.active ? h("div", { class: "nyx-web-dl-note text-[11px] text-dim" }, row.note || row.status) : null,
-          row.error ? h("div", { class: "text-[11.5px] text-warn" }, row.error) : null,
-          h("div", { class: "flex flex-wrap gap-1.5 pt-0.5" }, downloadButtons(row)))));
-    }
-    if (!downloads.list.length) list.append(h("li", { class: "text-mute" }, "no downloads yet — open a file link and choose download"));
-    box.append(list);
-    clear(els.view).append(box);
+  function downloadSub(row) {
+    const size = row.total ? `${fmtBytes(row.size || 0)} of ${fmtBytes(row.total)}` : row.size ? fmtBytes(row.size) : "";
+    return `${hostOf(row.url)} · ${fmtRelative(row.created_at)}${size ? ` · ${size}` : ""}`;
   }
 
+  function downloadRow(row) {
+    return h("li", { class: "nyx-web-drow", dataset: { id: String(row.id) } },
+      h("div", { class: "min-w-0 flex-1 space-y-1" },
+        h("div", { class: "flex items-center gap-2" }, h("strong", { class: "truncate" }, row.filename || hostOf(row.url) || row.url), statusChip(row),
+          row.kind !== "file" ? h("span", { class: "nyx-badge" }, row.kind === "page" ? "page (.md)" : "page (.html)") : null),
+        h("div", { class: "nyx-web-row-sub truncate", title: row.url }, downloadSub(row)),
+        row.active ? h("div", { class: "nyx-progress" }, h("span", { style: { width: `${Math.max(3, row.progress || 0)}%` } })) : null,
+        row.active ? h("div", { class: "nyx-web-dl-note text-[11px] text-dim" }, row.note || row.status) : null,
+        row.error ? h("div", { class: "text-[11.5px] text-warn" }, row.error) : null,
+        h("div", { class: "flex flex-wrap gap-1.5 pt-0.5" }, downloadButtons(row))));
+  }
+
+  function buildDownloads() {
+    const box = h("div", { class: "nyx-web-internal" });
+    const clearButton = h("button", { type: "button", class: "nyx-btn nyx-btn-sm nyx-btn-ghost" }, "clear finished");
+    clearButton.addEventListener("click", clearDownloads);
+    const list = h("ul", { class: "nyx-web-rows", id: "web-dl-list" });
+    box.append(h("header", { class: "nyx-web-head" }, h("h1", { class: "nyx-web-title" }, "Downloads"),
+      h("div", { class: "nyx-web-meta" }, "malware-scanned into workspace/downloads · removing a row keeps the file (delete it in Files → recycle bin)")),
+    h("div", { class: "flex gap-2" }, clearButton), list);
+    const pages = pager({
+      after: list,
+      load: (cursor, signal) => api(`/api/browser/downloads?limit=50${cursorParam(cursor)}`, { signal }),
+      render: (page, first) => {
+        if (first) {
+          clear(list);
+          downloads.rows.clear();
+        }
+        for (const row of page.downloads) {
+          downloads.rows.set(row.id, row);
+          if (row.active) downloads.running.set(row.id, row); // so the poll also corrects an answer that was already out of date
+          watchDownload(row);
+          list.append(downloadRow(row));
+        }
+        if (first && !page.downloads.length) list.append(h("li", { class: "text-mute" }, "no downloads yet — open a file link and choose download"));
+        paintIndicator();
+      },
+    });
+    return { box, list, pages, opened: () => downloads.rows.clear(), shown: pollDownloads };
+  }
+
+  const BUILD = { history: buildHistory, bookmarks: buildBookmarks, reading: buildReading, downloads: buildDownloads };
+
   function renderInternal(tab) {
-    const name = tab.page.name;
-    if (name === "history") renderHistory(tab);
-    else if (name === "bookmarks") renderBookmarks();
-    else if (name === "reading") renderReading();
-    else renderDownloads();
+    const { name } = tab.page;
+    if (!views[name]) views[name] = BUILD[name]();
+    const view = views[name];
+    const again = view.page === tab.page && !(name === "bookmarks" && marks.open); // back from another tab, or a reload
+    view.page = tab.page;
+    clear(els.view).append(view.box);
+    if (again) view.pages.refresh(); // the pages loaded so far, with what changed
+    else {
+      if (view.opened) view.opened();
+      const wait = h(view.list.tagName === "UL" ? "li" : "p", { class: "text-mute" }, "loading…");
+      clear(view.list).append(wait);
+      view.pages.reset().then(() => wait.remove()); // (still there if it could not be loaded: the button then says so)
+    }
+    if (view.shown) view.shown();
   }
 
   function showTab(tab) {
@@ -1666,6 +1877,7 @@ export async function init(main, data) {
     }
     activeId = id;
     renderStrip();
+    els.strip.querySelector(".is-active").scrollIntoView({ block: "nearest", inline: "nearest" }); // many tabs: the strip scrolls
     save();
     showTab(tab);
   }
@@ -1790,9 +2002,7 @@ export async function init(main, data) {
       return;
     }
     if (INTERNAL[current(tab)]) {
-      if (INTERNAL[current(tab)] === "downloads") refreshDownloads();
-      else if (INTERNAL[current(tab)] === "bookmarks") loadMarks();
-      else renderInternal(tab);
+      renderInternal(tab);
       return;
     }
     load(tab, current(tab), { push: false, fresh: true });
@@ -2216,20 +2426,17 @@ export async function init(main, data) {
       { label: "copy link", icon: "link", action: () => copyText(url).then(() => toast("link copied", "ok", 1200)) },
     ];
     if (row.classList.contains("nyx-web-brow")) {
-      const mark = marks.list.find((m) => String(m.id) === row.dataset.id);
+      const mark = marks.rows.get(Number(row.dataset.id));
       items.push("-", { label: "edit (rename / move)", icon: "edit", action: () => editBookmark(url, row.dataset.title) },
         { label: "delete bookmark", icon: "trash", danger: true, action: () => removeBookmark(mark) });
     } else {
-      items.push("-", { label: "delete from history", icon: "trash", danger: true, action: async () => {
-        await api(`/api/browser/history/${row.dataset.id}`, { method: "DELETE" }).catch(errorToast);
-        row.remove();
-      } });
+      items.push("-", { label: "delete from history", icon: "trash", danger: true, action: () => deleteVisit(row) });
     }
     return items;
   }
 
   function downloadItems(row) {
-    const item = downloads.list.find((d) => String(d.id) === row.dataset.id);
+    const item = downloads.rows.get(Number(row.dataset.id));
     if (!item) return null;
     return [
       item.open_url ? { label: "open", icon: "forward", action: () => follow(item.open_url) } : null,
@@ -2252,7 +2459,7 @@ export async function init(main, data) {
           { label: "open in a real browser tab", icon: "external-link", action: () => openOriginal(tab.page.url) }, "-", display]
         : [display];
     }
-    const mark = marks.byUrl.get(url);
+    const mark = markOf(tab);
     const saved = isSaved(tab);
     const info = savedInfo(tab);
     return [
@@ -2320,7 +2527,7 @@ export async function init(main, data) {
   }, { title: () => (active() ? active().title : "") }));
 
   onLeave(contextMenu(els.bar, "a.nyx-web-mark", (el) => {
-    const mark = marks.list.find((m) => String(m.id) === el.dataset.id);
+    const mark = marks.bar.find((m) => String(m.id) === el.dataset.id);
     if (!mark) return null;
     return [
       { label: "open", icon: "forward", action: () => load(active(), mark.url) },
@@ -2347,7 +2554,7 @@ export async function init(main, data) {
         activate(tab.id);
         summarize(tab);
       } },
-      { label: marks.byUrl.get(url) ? "edit bookmark" : "bookmark this page", icon: "bookmark", disabled: !url, action: () => editBookmark(url, titleOf(tab)) },
+      { label: markOf(tab) ? "edit bookmark" : "bookmark this page", icon: "bookmark", disabled: !url, action: () => editBookmark(url, titleOf(tab)) },
       { label: "save for later (reading list)", icon: "read", disabled: !url, action: () => saveForLater(url, tab) },
       { label: "copy link", icon: "link", disabled: !url, action: () => copyText(url).then(() => toast("link copied", "ok", 1200)) },
       { label: "open in a real browser tab", icon: "external-link", disabled: !anyUrl(tab), action: () => openOriginal(anyUrl(tab)) },
@@ -2481,10 +2688,10 @@ export async function init(main, data) {
   renderStrip();
   renderBar();
   loadMarks();
-  refreshDownloads();
+  pollDownloads();
   refreshReadingCount();
   downloads.timer = setInterval(() => {
-    if (activeDownloads() && !document.hidden) refreshDownloads();
+    if (downloads.running.size && !document.hidden) pollDownloads();
   }, 4000);
   if (start && !owner && !engineOwner) {
     const tab = active();

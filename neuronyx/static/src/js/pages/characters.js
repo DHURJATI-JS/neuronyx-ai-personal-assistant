@@ -2,6 +2,7 @@
 import { api, clear, confirmDialog, errorToast, h, icon, toast } from "../core.js";
 import { audioBufferToMono, encodeWav } from "../live-core.js";
 import { contextMenu, moreButton } from "../contextmenu.js";
+import { cursorParam, pager } from "../pager.js";
 import { register } from "../shortcuts.js";
 import { navigate } from "../app.js";
 
@@ -59,42 +60,53 @@ export async function init(main, data) {
   }
 
   // ---------------------------------------------------------------- list
-  async function load() {
-    const result = await api("/api/characters");
-    characters = result.characters;
-    activeId = result.active_id;
-    render();
-  }
+  const list = pager({
+    after: grid,
+    auto: false, // on most screens the editor sits below the cards: it must stay in reach
+    label: "more characters",
+    load: (cursor, signal) => api(`/api/characters?limit=50${cursorParam(cursor)}`, { signal }),
+    render: (data, first) => {
+      activeId = data.active_id;
+      if (first) {
+        characters = data.characters;
+        redraw();
+      } else {
+        characters.push(...data.characters);
+        grid.append(...data.characters.map(card));
+      }
+    },
+  });
 
   function badge(text, cls = "") {
     return h("span", { class: `nyx-badge ${cls}` }, text);
   }
 
-  function render() {
-    clear(grid);
-    for (const c of characters) {
-      const photo = h("div", { class: "nyx-char-photo" });
-      if (c.photo_url) photo.append(h("img", { src: c.photo_url, alt: `${c.name} portrait`, loading: "lazy" }));
-      else photo.textContent = c.name.slice(0, 3).toUpperCase();
-      const voiceLabel = c.has_voice ? (c.clone_ready ? "cloned voice ✓" : "cloned voice (pending)") : `kokoro ${c.kokoro_voice}`;
-      const actions = h("div", { class: "mt-auto flex flex-wrap gap-1" },
-        h("a", { class: "nyx-btn nyx-btn-primary nyx-btn-sm no-underline", href: `/live?character=${c.id}` }, icon("microphone", { size: 13, color: "06080c" }), "talk"),
-        h("button", { class: "nyx-btn nyx-btn-sm", type: "button", onclick: () => openChat(c) }, icon("chat-message", { size: 13 }), "chat"),
-        c.id === activeId ? null : h("button", { class: "nyx-btn nyx-btn-sm", type: "button", onclick: () => activate(c) }, icon("star", { size: 13 }), "set active"),
-        h("button", { class: "nyx-btn nyx-btn-ghost nyx-btn-sm", type: "button", "aria-label": `preview ${c.name}'s voice`, onclick: () => preview(c) }, icon("speaker", { size: 13 }), "hear"),
-        h("button", { class: "nyx-btn nyx-btn-ghost nyx-btn-sm", type: "button", "aria-label": `edit ${c.name}`, onclick: () => edit(c) }, icon("edit", { size: 13 })),
-        c.is_builtin ? null : h("button", { class: "nyx-btn nyx-btn-ghost nyx-btn-sm", type: "button", "aria-label": `delete ${c.name}`, onclick: () => remove(c) }, icon("trash", { size: 13 })),
-        moreButton(() => characterItems(c), { title: c.name, label: `more options for ${c.name}`, cls: "nyx-more-inline" }));
-      grid.append(h("article", { class: `nyx-char-card ${c.id === activeId ? "is-active" : ""}`, dataset: { charId: String(c.id) } },
-        photo,
-        h("div", { class: "flex flex-wrap items-center gap-1.5" },
-          h("strong", { class: "text-[15px] text-fg" }, c.name),
-          c.id === activeId ? badge("active", "nyx-badge-arch") : null,
-          c.is_builtin ? badge("built-in") : null),
-        h("div", { class: "flex flex-wrap gap-1" }, badge(voiceLabel, c.has_voice ? "nyx-badge-ok" : ""), badge(`${c.speech_rate}×`)),
-        h("p", { class: "line-clamp-4 text-[12px] text-dim" }, c.persona || "(no persona yet)"),
-        actions));
-    }
+  function card(c) {
+    const photo = h("div", { class: "nyx-char-photo" });
+    if (c.photo_url) photo.append(h("img", { src: c.photo_url, alt: `${c.name} portrait`, loading: "lazy" }));
+    else photo.textContent = c.name.slice(0, 3).toUpperCase();
+    const voiceLabel = c.has_voice ? (c.clone_ready ? "cloned voice ✓" : "cloned voice (pending)") : `kokoro ${c.kokoro_voice}`;
+    const actions = h("div", { class: "mt-auto flex flex-wrap gap-1" },
+      h("a", { class: "nyx-btn nyx-btn-primary nyx-btn-sm no-underline", href: `/live?character=${c.id}` }, icon("microphone", { size: 13, color: "06080c" }), "talk"),
+      h("button", { class: "nyx-btn nyx-btn-sm", type: "button", onclick: () => openChat(c) }, icon("chat-message", { size: 13 }), "chat"),
+      c.id === activeId ? null : h("button", { class: "nyx-btn nyx-btn-sm", type: "button", onclick: () => activate(c) }, icon("star", { size: 13 }), "set active"),
+      h("button", { class: "nyx-btn nyx-btn-ghost nyx-btn-sm", type: "button", "aria-label": `preview ${c.name}'s voice`, onclick: () => preview(c) }, icon("speaker", { size: 13 }), "hear"),
+      h("button", { class: "nyx-btn nyx-btn-ghost nyx-btn-sm", type: "button", "aria-label": `edit ${c.name}`, onclick: () => edit(c) }, icon("edit", { size: 13 })),
+      c.is_builtin ? null : h("button", { class: "nyx-btn nyx-btn-ghost nyx-btn-sm", type: "button", "aria-label": `delete ${c.name}`, onclick: () => remove(c) }, icon("trash", { size: 13 })),
+      moreButton(() => characterItems(c), { title: c.name, label: `more options for ${c.name}`, cls: "nyx-more-inline" }));
+    return h("article", { class: `nyx-char-card ${c.id === activeId ? "is-active" : ""}`, dataset: { charId: String(c.id) } },
+      photo,
+      h("div", { class: "flex flex-wrap items-center gap-1.5" },
+        h("strong", { class: "text-[15px] text-fg" }, c.name),
+        c.id === activeId ? badge("active", "nyx-badge-arch") : null,
+        c.is_builtin ? badge("built-in") : null),
+      h("div", { class: "flex flex-wrap gap-1" }, badge(voiceLabel, c.has_voice ? "nyx-badge-ok" : ""), badge(`${c.speech_rate}×`)),
+      h("p", { class: "line-clamp-4 text-[12px] text-dim" }, c.persona || "(no persona yet)"),
+      actions);
+  }
+
+  function redraw() {
+    clear(grid).append(...characters.map(card));
     if (!characters.length) grid.append(h("p", { class: "text-mute" }, "no characters"));
   }
 
@@ -119,7 +131,7 @@ export async function init(main, data) {
       await api(`/api/characters/${c.id}/activate`, { method: "POST" });
       activeId = c.id;
       toast(`${c.name} is now your active companion`, "ok");
-      render();
+      redraw();
     } catch (err) {
       errorToast(err);
     }
@@ -161,7 +173,7 @@ export async function init(main, data) {
       await api(`/api/characters/${c.id}`, { method: "DELETE" });
       toast(`${c.name} deleted`, "ok");
       if (editing && editing.id === c.id) resetForm();
-      await load();
+      await list.refresh();
     } catch (err) {
       errorToast(err);
     }
@@ -197,7 +209,14 @@ export async function init(main, data) {
     main.querySelector("#char-voice-remove-wrap").classList.add("hidden");
   }
 
-  function edit(c) {
+  async function edit({ id }) {
+    let c;
+    try {
+      c = await api(`/api/characters/${id}`); // the list shortens the persona
+    } catch (err) {
+      errorToast(err);
+      return;
+    }
     resetForm();
     editing = c;
     formTitle.textContent = `Editing ${c.name}${c.is_builtin ? " (built-in)" : ""}.`;
@@ -367,7 +386,7 @@ export async function init(main, data) {
       const saved = await api(editing ? `/api/characters/${editing.id}` : "/api/characters", { method: editing ? "PATCH" : "POST", form: fd });
       toast(`${saved.name} saved${saved.has_voice ? " — registering the cloned voice in the background" : ""}`, "ok", 4500);
       resetForm();
-      await load();
+      await list.refresh();
     } catch (err) {
       errorToast(err, "save failed");
     } finally {
@@ -389,7 +408,7 @@ export async function init(main, data) {
   } catch (err) {
     console.debug(err);
   }
-  await load().catch(errorToast);
+  await list.reset();
   const offKeys = register("Characters", [
     { keys: "n", label: "new character", action: () => main.querySelector("#char-new").click() },
   ]);

@@ -7,7 +7,7 @@ import { renderInto } from "../md.js";
 import { renderChart } from "../charts.js";
 import { register, withHint } from "../shortcuts.js";
 import {
-  enableAi, fileListMenu, fullscreenToggle, loadFileList, loadSuggestions, renderVersions, setHeader, wireAiForm, wireGenerate, wireNew,
+  enableAi, fileList, fileListMenu, fullscreenToggle, loadSuggestions, setHeader, versionList, wireAiForm, wireGenerate, wireNew,
 } from "../office-common.js";
 
 function colName(index) {
@@ -48,6 +48,7 @@ export async function init(main, data) {
   const has = () => !!(state.file && state.preview);
   const sheet = () => state.preview.sheets[state.sheet];
   const width = () => Math.max(1, ...(sheet().rows || []).map((r) => r.length));
+  const versions = versionList(els.versions, (file) => open(file.id, true));
 
   function updateDirty() {
     const count = state.dirty.size;
@@ -243,7 +244,7 @@ export async function init(main, data) {
       enableAi(main, result.file);
       renderTabs();
       renderGrid();
-      renderVersions(els.versions, result.file, result.versions, () => open(id, true));
+      versions.show(result);
     } catch (err) {
       errorToast(err, "cannot open spreadsheet");
     }
@@ -460,9 +461,9 @@ export async function init(main, data) {
   wireAiForm(main, () => state.file, () => open(state.file.id, true));
   wireGenerate(main, "xlsx", main.querySelector("#gen-status"));
   loadSuggestions(main.querySelector("#ai-suggestions"), main.querySelector("#ai-instruction"));
-  const reloadList = () => loadFileList(els.list, "xlsx", data.file_id);
-  await reloadList();
-  fileListMenu(els.list, "xlsx", { currentId: data.file_id, reload: reloadList });
+  const files = fileList(els.list, "xlsx", data.file_id);
+  await files.reset();
+  fileListMenu(els.list, "xlsx", { currentId: data.file_id, reload: files.refresh });
   if (data.file_id) await open(data.file_id);
   else enableAi(main, null);
 }

@@ -236,7 +236,8 @@ class Player {
 
   save() {
     if (!this.current) return;
-    storage.set("player", { queue: this.queue.slice(0, 100), index: this.index, time: this.media ? this.media.currentTime : 0 });
+    const from = Math.max(0, this.index - 20); // a window around the current track: queues grow past 100 as pages load
+    storage.set("player", { queue: this.queue.slice(from, from + 100), index: this.index - from, time: this.media ? this.media.currentTime : 0 });
   }
 
   restore() {

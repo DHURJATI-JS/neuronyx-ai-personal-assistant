@@ -14,7 +14,7 @@
     <button class="nyx-btn nyx-btn-sm nyx-btn-ghost" data-show="all">all</button>
     <button class="nyx-btn nyx-btn-sm nyx-btn-ghost ml-auto" id="todo-clear">clear done</button>
   </div>
-  <ul id="todo-list" class="space-y-1"></ul>
+  <div class="max-h-[60vh] overflow-y-auto xl:max-h-[70vh]"><ul id="todo-list" class="space-y-1"></ul></div>
   {% endcall %}
 
   {% call ui.window("reminders", "~/tasks/at", "alarm") %}
@@ -25,7 +25,7 @@
       <button class="nyx-btn nyx-btn-primary" type="submit">{{ icon("alarm", 14, "06080c") }} set</button>
     </div>
   </form>
-  <ul id="reminder-list" class="space-y-1"></ul>
+  <div class="max-h-[60vh] overflow-y-auto xl:max-h-[70vh]"><ul id="reminder-list" class="space-y-1"></ul></div>
   {% endcall %}
 
   {% call ui.window("notes", "~/tasks/notes", "sticky-notes", id="notes") %}
@@ -35,7 +35,7 @@
     <textarea class="nyx-textarea" id="note-body" placeholder="markdown supported&hellip;" aria-label="Note body"></textarea>
     <div class="flex gap-2"><button class="nyx-btn nyx-btn-primary" id="note-save">save</button><button class="nyx-btn nyx-btn-ghost" id="note-cancel">cancel</button></div>
   </div>
-  <ul id="note-list" class="space-y-2"></ul>
+  <div class="max-h-[60vh] overflow-y-auto xl:max-h-[70vh]"><ul id="note-list" class="space-y-2"></ul></div>
   {% endcall %}
 </div>
 {% endblock %}

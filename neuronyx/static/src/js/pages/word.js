@@ -6,7 +6,7 @@ import { contextMenu } from "../contextmenu.js";
 import { renderInto } from "../md.js";
 import { register, withHint } from "../shortcuts.js";
 import {
-  applyAppearance, enableAi, fileListMenu, fullscreenToggle, loadFileList, loadSuggestions, openDesign, renderVersions, setHeader, wireAiForm, wireGenerate, wireNew,
+  applyAppearance, enableAi, fileList, fileListMenu, fullscreenToggle, loadSuggestions, openDesign, setHeader, versionList, wireAiForm, wireGenerate, wireNew,
 } from "../office-common.js";
 
 // ------------------------------------------------------ Markdown table tools
@@ -125,6 +125,7 @@ export async function init(main, data) {
   };
   const state = { file: null, preview: null, look: null, editing: false };
   const has = () => !!state.file;
+  const versions = versionList(els.versions, (file) => open(file.id));
 
   function setEditing(on) {
     state.editing = on;
@@ -152,7 +153,7 @@ export async function init(main, data) {
       renderInto(els.paper, result.preview.markdown || "_(empty document)_");
       for (const button of [els.edit, els.design, els.full]) button.disabled = false;
       enableAi(main, result.file);
-      renderVersions(els.versions, result.file, result.versions, () => open(id));
+      versions.show(result);
       setEditing(false);
     } catch (err) {
       errorToast(err, "cannot open document");
@@ -271,9 +272,9 @@ export async function init(main, data) {
   wireAiForm(main, () => state.file, () => open(state.file.id));
   wireGenerate(main, "docx", main.querySelector("#gen-status"));
   loadSuggestions(main.querySelector("#ai-suggestions"), main.querySelector("#ai-instruction"));
-  const reloadList = () => loadFileList(els.list, "docx", data.file_id);
-  await reloadList();
-  fileListMenu(els.list, "docx", { currentId: data.file_id, reload: reloadList });
+  const files = fileList(els.list, "docx", data.file_id);
+  await files.reset();
+  fileListMenu(els.list, "docx", { currentId: data.file_id, reload: files.refresh });
   if (data.file_id) await open(data.file_id);
   else enableAi(main, null);
 }

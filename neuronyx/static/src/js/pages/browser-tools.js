@@ -4,6 +4,7 @@
 // innerHTML, no regex.
 import { JobStream, api, clear, confirmDialog, errorToast, h, storage, toast } from "../core.js";
 import { renderInto } from "../md.js";
+import { cursorParam, pager } from "../pager.js";
 import { openScreenshotEditor, startAppScreenshot } from "../screenshot.js";
 import { generatePassword, vault } from "../vault.js";
 import { withHint } from "../shortcuts.js";
@@ -126,18 +127,23 @@ export function createShield(kit) {
       if (site && site.components && site.components.length) {
         body.append(h("div", { class: "nyx-label" }, `hidden components on ${site.site}`));
         const comps = h("ul", { class: "space-y-1 text-[11.5px]", id: "web-components" });
-        for (const c of site.components) {
-          comps.append(h("li", { class: "flex items-center gap-2" }, h("code", { class: "min-w-0 flex-1 truncate" }, c.selector),
-            button("remove", async () => {
-              await api(`/api/browser/sites/${encodeURIComponent(host)}/components/${c.id}`, { method: "DELETE" }).catch(errorToast);
-              done(false);
-            }, "nyx-btn-ghost")));
-        }
+        const base = `/api/browser/sites/${encodeURIComponent(host)}/components`;
+        const fill = (page) => {
+          for (const c of page.components) {
+            comps.append(h("li", { class: "flex items-center gap-2" }, h("code", { class: "min-w-0 flex-1 truncate" }, c.selector),
+              button("remove", async () => {
+                await api(`${base}/${c.id}`, { method: "DELETE" }).catch(errorToast);
+                done(false);
+              }, "nyx-btn-ghost")));
+          }
+        };
         body.append(comps, row(button("remove all for this site", async () => {
           if (!(await confirmDialog({ title: "remove hidden components", text: `Show every component you hid on ${site.site} again?`, confirm: "remove all" }))) return;
-          await api(`/api/browser/sites/${encodeURIComponent(host)}/components`, { method: "DELETE" }).catch(errorToast);
+          await api(base, { method: "DELETE" }).catch(errorToast);
           done(false);
         }, "nyx-btn-ghost")));
+        if (!site.next_cursor) fill(site);
+        else pager({ after: comps, render: fill, load: (cursor, signal) => (cursor ? api(`${base}?limit=50${cursorParam(cursor)}`, { signal }) : site) }).reset();
       }
       const lists = h("ul", { class: "space-y-1 text-[11.5px]", id: "web-filter-lists" });
       for (const l of prefs.lists || []) {
@@ -754,7 +760,7 @@ export function createKey(kit) {
     let { origin, username, password } = message;
     message.password = "";
     if (!vault.isUnlocked()) {
-      const snap = await api("/api/vault").catch(() => null);
+      const snap = await api("/api/vault?limit=1").catch(() => null);
       if (!snap || !snap.configured) { // no vault yet: never ask for a master password that does not exist
         password = null;
         if (!hinted) toast("set up the password manager (Alt+Shift+P) to save logins like this one", "info", 3600);

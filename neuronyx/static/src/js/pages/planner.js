@@ -3,6 +3,7 @@ import { JobStream, api, clear, confirmDialog, copyText, errorToast, fmtRelative
 import { renderInto } from "../md.js";
 import { navigate } from "../app.js";
 import { contextMenu, moreButton } from "../contextmenu.js";
+import { cursorParam, pager } from "../pager.js";
 import { register } from "../shortcuts.js";
 
 const KIND_ICON = { trip: "airplane-take-off", business: "briefcase", code: "source-code", study: "idea", event: "calendar" };
@@ -60,7 +61,7 @@ export async function init(main, data) {
       try {
         const plan = await api("/api/plans", { method: "POST", body: { kind: form.dataset.form, request } });
         toast("planning… it keeps going even if you leave this page", "ok");
-        await loadHistory();
+        await past.refresh();
         openPlan(plan);
       } catch (err) {
         errorToast(err);
@@ -135,7 +136,7 @@ export async function init(main, data) {
             setStatus(fresh.status);
             paint();
           } else setStatus(d.status === "succeeded" ? "done" : "failed");
-          loadHistory().catch(() => null);
+          past.refresh();
         },
       });
       return;
@@ -167,7 +168,7 @@ export async function init(main, data) {
       clear(els.output);
       history.replaceState({}, "", "/planner");
     }
-    await loadHistory();
+    await past.refresh();
   }
 
   function planItems(plan) {
@@ -192,22 +193,27 @@ export async function init(main, data) {
   const offMenu = contextMenu(els.history, "li[data-plan]", (li) => (plans.has(li.dataset.plan) ? planItems(plans.get(li.dataset.plan)) : []),
     { title: (li) => (plans.get(li.dataset.plan) || {}).title || "plan" });
 
-  async function loadHistory() {
-    const res = await api("/api/plans?limit=100");
-    clear(els.history);
-    plans.clear();
-    for (const plan of res.plans) {
-      plans.set(String(plan.id), plan);
-      els.history.append(h("li", { dataset: { plan: String(plan.id) }, class: `group relative ${state.plan && state.plan.id === plan.id ? "bg-panel3" : ""}` },
-        h("button", { type: "button", class: "flex w-full items-center gap-2 px-1.5 py-1 text-left hover:bg-panel2", onclick: () => openPlan(plan) },
-          icon(KIND_ICON[plan.kind] || "route", { size: 14, color: "3fb2ef" }),
-          h("span", { class: "min-w-0 flex-1 truncate" }, plan.title),
-          plan.status !== "done" ? h("span", { class: `nyx-badge ${plan.status === "failed" ? "nyx-badge-bad" : "nyx-badge-warn"}` }, plan.status) : null,
-          h("span", { class: "shrink-0 pr-6 text-[10.5px] text-mute" }, fmtRelative(plan.created_at))),
-        moreButton(() => planItems(plan), { title: plan.title, label: `options for ${plan.title}`, cls: "nyx-row-more" })));
-    }
-    if (!res.plans.length) els.history.append(h("li", { class: "text-mute" }, "no plans yet"));
-  }
+  const past = pager({
+    after: els.history,
+    load: (cursor, signal) => api(`/api/plans?limit=50${cursorParam(cursor)}`, { signal }),
+    render: (res, first) => {
+      if (first) {
+        clear(els.history);
+        plans.clear();
+      }
+      for (const plan of res.plans) {
+        plans.set(String(plan.id), plan);
+        els.history.append(h("li", { dataset: { plan: String(plan.id) }, class: `group relative ${state.plan && state.plan.id === plan.id ? "bg-panel3" : ""}` },
+          h("button", { type: "button", class: "flex w-full items-center gap-2 px-1.5 py-1 text-left hover:bg-panel2", onclick: () => openPlan(plan) },
+            icon(KIND_ICON[plan.kind] || "route", { size: 14, color: "3fb2ef" }),
+            h("span", { class: "min-w-0 flex-1 truncate" }, plan.title),
+            plan.status !== "done" ? h("span", { class: `nyx-badge ${plan.status === "failed" ? "nyx-badge-bad" : "nyx-badge-warn"}` }, plan.status) : null,
+            h("span", { class: "shrink-0 pr-6 text-[10.5px] text-mute" }, fmtRelative(plan.created_at))),
+          moreButton(() => planItems(plan), { title: plan.title, label: `options for ${plan.title}`, cls: "nyx-row-more" })));
+      }
+      if (!plans.size) els.history.append(h("li", { class: "text-mute" }, "no plans yet"));
+    },
+  });
 
   // ---------------------------------------------------------------- toolbar
   els.exportBtn.addEventListener("click", async () => {
@@ -233,7 +239,7 @@ export async function init(main, data) {
   });
 
   selectKind(state.kind);
-  await loadHistory().catch(errorToast);
+  await past.reset();
   if (data.plan) {
     const plan = await api(`/api/plans/${data.plan}`).catch(() => null);
     if (plan) openPlan(plan);

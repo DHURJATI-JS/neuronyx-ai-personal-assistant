@@ -7,8 +7,10 @@
     <div class="flex gap-1.5 border-b border-line p-2">
       <button class="nyx-btn nyx-btn-primary flex-1" id="chat-new" title="New session (Alt+N)">{{ icon("plus-math", 14, "06080c") }} new session</button>
     </div>
-    <div class="p-2"><input class="nyx-input" id="chat-filter" placeholder="filter sessions&hellip; ( / )" aria-label="Filter conversations" data-page-search></div>
-    <ul class="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-1 pb-2" id="chat-list" aria-label="Conversations"></ul>
+    <div class="p-2"><input class="nyx-input" id="chat-filter" placeholder="filter sessions&hellip; ( / )" maxlength="200" aria-label="Filter conversations" data-page-search></div>
+    <div class="min-h-0 flex-1 overflow-y-auto px-1 pb-2" id="chat-list-scroll">
+      <ul class="space-y-0.5" id="chat-list" aria-label="Conversations"></ul>
+    </div>
   </aside>
 
   <section class="nyx-chat-drop flex min-h-0 flex-col" id="chat-main">
@@ -34,6 +36,7 @@
     </header>
 
     <div class="min-h-0 flex-1 overflow-y-auto px-3 py-2 md:px-6" id="chat-scroll">
+      <div id="chat-older"></div>
       <div class="mx-auto max-w-4xl" id="chat-messages" aria-live="polite"></div>
     </div>
 

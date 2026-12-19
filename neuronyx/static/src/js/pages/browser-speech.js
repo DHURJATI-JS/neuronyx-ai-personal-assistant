@@ -4,6 +4,7 @@
 // (no change to the page's DOM) and kept in view. The global player pauses while reading. Reading keeps going when
 // you switch tabs; the highlight comes back when that page is on screen again. No innerHTML, no regex.
 import { api, clear, h, storage, toast } from "../core.js";
+import { allPages, cursorParam } from "../pager.js";
 import { player } from "../player.js";
 
 const KEY = "browser:speech";
@@ -122,8 +123,8 @@ export class ReadAloud {
 
   async loadVoices() {
     try {
-      const result = await api("/api/characters");
-      for (const c of result.characters || []) this.voiceSelect.append(h("option", { value: String(c.id) }, `${c.name}'s voice`));
+      const characters = await allPages((cursor) => api(`/api/characters?limit=200${cursorParam(cursor)}`), (page) => page.characters || []);
+      for (const c of characters) this.voiceSelect.append(h("option", { value: String(c.id) }, `${c.name}'s voice`));
       this.voiceSelect.value = this.voice;
       if (this.voiceSelect.value !== this.voice) this.voice = "";
     } catch (err) {

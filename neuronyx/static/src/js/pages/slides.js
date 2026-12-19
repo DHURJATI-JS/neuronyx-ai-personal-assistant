@@ -5,7 +5,7 @@ import { api, clear, confirmDialog, errorToast, h, onLeave, promptDialog, toast 
 import { closeMenu, contextMenu, openMenu } from "../contextmenu.js";
 import { register, withHint } from "../shortcuts.js";
 import {
-  applyAppearance, enableAi, fileListMenu, loadFileList, loadSuggestions, openDesign, renderVersions, setHeader, wireAiForm, wireGenerate, wireNew,
+  applyAppearance, enableAi, fileList, fileListMenu, loadSuggestions, openDesign, setHeader, versionList, wireAiForm, wireGenerate, wireNew,
 } from "../office-common.js";
 
 function slideCard(slide, total) {
@@ -165,6 +165,7 @@ export async function init(main, data) {
 
   const has = () => !!(state.file && state.outline);
   const current = () => state.outline.slides[state.index];
+  const versions = versionList(els.versions, (file) => open(file.id, true));
 
   function select(index, { focusThumb = false } = {}) {
     const slides = state.outline.slides;
@@ -221,7 +222,7 @@ export async function init(main, data) {
       enableAi(main, result.file);
       renderThumbs();
       select(keepIndex ? state.index : 0);
-      renderVersions(els.versions, result.file, result.versions, () => open(id, true));
+      versions.show(result);
     } catch (err) {
       errorToast(err, "cannot open presentation");
     }
@@ -385,9 +386,9 @@ export async function init(main, data) {
   wireAiForm(main, () => state.file, () => open(state.file.id, true));
   wireGenerate(main, "pptx", main.querySelector("#gen-status"));
   loadSuggestions(main.querySelector("#ai-suggestions"), main.querySelector("#ai-instruction"));
-  const reloadList = () => loadFileList(els.list, "pptx", data.file_id);
-  await reloadList();
-  fileListMenu(els.list, "pptx", { currentId: data.file_id, reload: reloadList });
+  const files = fileList(els.list, "pptx", data.file_id);
+  await files.reset();
+  fileListMenu(els.list, "pptx", { currentId: data.file_id, reload: files.refresh });
   if (data.file_id) await open(data.file_id);
   else enableAi(main, null);
 }

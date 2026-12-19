@@ -1,6 +1,7 @@
 // /settings - system status, parallel self-test, API keys, models & routing, memory, sessions, about.
 import { JobStream, api, clear, confirmDialog, copyText, errorToast, fmtRelative, fmtTime, h, icon, on, toast } from "../core.js";
 import { renderMarkdown } from "../md.js";
+import { cursorParam, pager } from "../pager.js";
 import { currentTheme, onThemeChange, setTheme } from "../theme.js";
 
 const TABS = ["system", "apikeys", "models", "memory", "security", "appearance", "about"];
@@ -11,6 +12,26 @@ function dot(cls) {
 
 function badge(text, tone = "") {
   return h("span", { class: `nyx-badge ${tone}` }, text);
+}
+
+// A table that loads page by page. auto: false keeps what follows the table in reach (a button loads the next page).
+function table(main, rowsId, { url, rows, empty, auto = false, seen = null }) {
+  const body = main.querySelector(rowsId);
+  const list = pager({
+    after: body.closest("table").parentElement,
+    auto,
+    load: (cursor, signal) => api(`${url()}${cursorParam(cursor)}`, { signal }),
+    render: (data, first) => {
+      if (first) clear(body);
+      if (seen) seen(data);
+      body.append(...rows(data));
+      list.noteEmpty();
+    },
+  });
+  list.noteEmpty = () => {
+    if (!body.childElementCount && list.done) body.append(h("tr", {}, h("td", { colspan: String(body.closest("table").tHead.rows[0].cells.length), class: "text-mute" }, empty)));
+  };
+  return list;
 }
 
 function snippets(origin) {
@@ -160,32 +181,32 @@ export async function init(main) {
   });
 
   // -------------------------------------------------------------- api keys
-  async function loadKeys() {
-    const data = await api("/api/apikeys");
-    const body = clear(main.querySelector("#key-rows"));
-    for (const k of data.keys) {
-      const revoked = !!k.revoked_at;
-      const revoke = revoked ? null : h("button", {
-        class: "nyx-btn nyx-btn-danger nyx-btn-sm",
-        type: "button",
-        onclick: async () => {
-          if (!(await confirmDialog({ title: "revoke API key", text: `Revoke "${k.name}" (${k.prefix}…)? Apps using it stop working immediately.`, confirm: "revoke", danger: true }))) return;
-          try {
-            await api(`/api/apikeys/${k.id}`, { method: "DELETE" });
-            toast(`revoked ${k.name}`, "ok");
-            loadKeys();
-          } catch (err) {
-            errorToast(err);
-          }
-        },
-      }, "revoke");
-      body.append(h("tr", { class: revoked ? "text-mute" : "" },
-        h("td", {}, k.name), h("td", {}, h("code", {}, `${k.prefix}…`)), h("td", {}, String(k.request_count)),
-        h("td", {}, k.last_used_at ? fmtRelative(k.last_used_at) : "never"), h("td", {}, fmtTime(k.created_at)),
-        h("td", {}, revoked ? badge("revoked", "nyx-badge-bad") : badge("active", "nyx-badge-ok")), h("td", {}, revoke)));
-    }
-    if (!data.keys.length) body.append(h("tr", {}, h("td", { colspan: "7", class: "text-mute" }, "no keys yet — create one above")));
+  function keyRow(k) {
+    const revoked = !!k.revoked_at;
+    const revoke = revoked ? null : h("button", {
+      class: "nyx-btn nyx-btn-danger nyx-btn-sm",
+      type: "button",
+      onclick: async () => {
+        if (!(await confirmDialog({ title: "revoke API key", text: `Revoke "${k.name}" (${k.prefix}…)? Apps using it stop working immediately.`, confirm: "revoke", danger: true }))) return;
+        try {
+          await api(`/api/apikeys/${k.id}`, { method: "DELETE" });
+          toast(`revoked ${k.name}`, "ok");
+          keys.refresh();
+        } catch (err) {
+          errorToast(err);
+        }
+      },
+    }, "revoke");
+    return h("tr", { class: revoked ? "text-mute" : "" },
+      h("td", {}, k.name), h("td", {}, h("code", {}, `${k.prefix}…`)), h("td", {}, String(k.request_count)),
+      h("td", {}, k.last_used_at ? fmtRelative(k.last_used_at) : "never"), h("td", {}, fmtTime(k.created_at)),
+      h("td", {}, revoked ? badge("revoked", "nyx-badge-bad") : badge("active", "nyx-badge-ok")), h("td", {}, revoke));
   }
+  const keys = table(main, "#key-rows", {
+    url: () => "/api/apikeys?limit=50",
+    rows: (data) => data.keys.map(keyRow),
+    empty: "no keys yet — create one above",
+  });
 
   main.querySelector("#key-form").addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -204,7 +225,7 @@ export async function init(main) {
         h("div", { class: "flex gap-2" },
           h("button", { class: "nyx-btn nyx-btn-primary nyx-btn-sm", type: "button", onclick: () => copyText(created.key).then(() => toast("key copied", "ok", 1500)) }, icon("copy", { size: 13, color: "06080c" }), "copy key"),
           h("button", { class: "nyx-btn nyx-btn-ghost nyx-btn-sm", type: "button", onclick: () => { clear(reveal); reveal.hidden = true; } }, "I've stored it — hide")));
-      loadKeys();
+      keys.refresh();
     } catch (err) {
       errorToast(err);
     }
@@ -260,57 +281,73 @@ export async function init(main) {
   }
 
   // ---------------------------------------------------------------- memory
-  async function loadMemory() {
-    const showDismissed = main.querySelector("#mem-dismissed").checked;
-    const data = await api(`/api/memory/facts${showDismissed ? "?include_dismissed=true" : ""}`);
-    const stats = clear(main.querySelector("#mem-stats"));
-    stats.append(badge(`${data.stats.messages} messages`, "nyx-badge-arch"), badge(`${data.stats.embedded} embedded`, "nyx-badge-ok"), badge(`${data.stats.facts} active facts`, "nyx-badge-warn"));
-    const body = clear(main.querySelector("#mem-rows"));
-    for (const fact of data.facts) {
-      const dismiss = fact.dismissed ? badge("dismissed") : h("button", {
-        class: "nyx-btn nyx-btn-ghost nyx-btn-sm",
-        type: "button",
-        onclick: async () => {
-          try {
-            await api(`/api/memory/facts/${fact.id}/dismiss`, { method: "POST" });
-            toast("NYX won't bring that up again", "ok");
-            loadMemory();
-          } catch (err) {
-            errorToast(err);
-          }
-        },
-      }, "dismiss");
-      body.append(h("tr", { class: fact.dismissed ? "text-mute" : "" },
-        h("td", {}, badge(fact.kind)), h("td", { class: "text-arch2" }, fact.topic), h("td", { class: "max-w-[420px]" }, fact.text),
-        h("td", { class: "text-dim" }, fmtRelative(fact.created_at)), h("td", { class: "text-dim" }, fact.expires_at ? fmtRelative(fact.expires_at) : "never"), h("td", {}, dismiss)));
-    }
-    if (!data.facts.length) body.append(h("tr", {}, h("td", { colspan: "6", class: "text-mute" }, "nothing remembered yet — chat with NYX and life events show up here")));
+  let memStats = null;
+  function showMemStats() {
+    clear(main.querySelector("#mem-stats")).append(badge(`${memStats.messages} messages`, "nyx-badge-arch"), badge(`${memStats.embedded} embedded`, "nyx-badge-ok"),
+      badge(`${memStats.facts} active facts`, "nyx-badge-warn"));
   }
-  main.querySelector("#mem-dismissed").addEventListener("change", () => loadMemory().catch(errorToast));
+  const showsDismissed = () => main.querySelector("#mem-dismissed").checked;
+
+  function factRow(fact) {
+    const dismiss = fact.dismissed ? badge("dismissed") : h("button", {
+      class: "nyx-btn nyx-btn-ghost nyx-btn-sm",
+      type: "button",
+      onclick: async () => {
+        try {
+          await api(`/api/memory/facts/${fact.id}/dismiss`, { method: "POST" });
+          toast("NYX won't bring that up again", "ok");
+          if (showsDismissed()) tr.replaceWith(factRow({ ...fact, dismissed: true }));
+          else tr.remove();
+          facts.noteEmpty();
+          memStats.facts -= 1;
+          showMemStats();
+        } catch (err) {
+          errorToast(err);
+        }
+      },
+    }, "dismiss");
+    const tr = h("tr", { class: fact.dismissed ? "text-mute" : "" },
+      h("td", {}, badge(fact.kind)), h("td", { class: "text-arch2" }, fact.topic), h("td", { class: "max-w-[420px]" }, fact.text),
+      h("td", { class: "text-dim" }, fmtRelative(fact.created_at)), h("td", { class: "text-dim" }, fact.expires_at ? fmtRelative(fact.expires_at) : "never"), h("td", {}, dismiss));
+    return tr;
+  }
+  const facts = table(main, "#mem-rows", {
+    url: () => `/api/memory/facts?limit=50${showsDismissed() ? "&include_dismissed=true" : ""}`,
+    rows: (data) => data.facts.map(factRow),
+    empty: "nothing remembered yet — chat with NYX and life events show up here",
+    auto: true,
+    seen: (data) => {
+      if (!data.stats) return; // only the first page has them
+      memStats = data.stats;
+      showMemStats();
+    },
+  });
+  main.querySelector("#mem-dismissed").addEventListener("change", () => facts.reset());
 
   // -------------------------------------------------------------- security
-  async function loadSessions() {
-    const data = await api("/api/settings/sessions");
-    const body = clear(main.querySelector("#session-rows"));
-    for (const s of data.sessions) {
-      const action = h("button", {
-        class: "nyx-btn nyx-btn-ghost nyx-btn-sm",
-        type: "button",
-        onclick: async () => {
-          if (!(await confirmDialog({ title: "sign out session", text: s.current ? "This is the browser you are using now — you will be signed out." : `Sign out the session from ${s.ip}?`, confirm: "sign out", danger: true }))) return;
-          try {
-            const res = await api(`/api/settings/sessions/${s.id}`, { method: "DELETE" });
-            if (res.signed_out_current) location.assign("/login");
-            else loadSessions();
-          } catch (err) {
-            errorToast(err);
-          }
-        },
-      }, "sign out");
-      body.append(h("tr", {}, h("td", {}, h("code", {}, s.id), s.current ? h("span", { class: "nyx-badge nyx-badge-ok ml-2" }, "this browser") : null),
-        h("td", {}, s.ip), h("td", { class: "text-dim" }, fmtTime(s.created_at)), h("td", { class: "text-dim" }, fmtRelative(s.last_seen)), h("td", {}, action)));
-    }
+  function sessionRow(s) {
+    const action = h("button", {
+      class: "nyx-btn nyx-btn-ghost nyx-btn-sm",
+      type: "button",
+      onclick: async () => {
+        if (!(await confirmDialog({ title: "sign out session", text: s.current ? "This is the browser you are using now — you will be signed out." : `Sign out the session from ${s.ip}?`, confirm: "sign out", danger: true }))) return;
+        try {
+          const res = await api(`/api/settings/sessions/${s.id}`, { method: "DELETE" });
+          if (res.signed_out_current) location.assign("/login");
+          else sessions.refresh();
+        } catch (err) {
+          errorToast(err);
+        }
+      },
+    }, "sign out");
+    return h("tr", {}, h("td", {}, h("code", {}, s.id), s.current ? h("span", { class: "nyx-badge nyx-badge-ok ml-2" }, "this browser") : null),
+      h("td", {}, s.ip), h("td", { class: "text-dim" }, fmtTime(s.created_at)), h("td", { class: "text-dim" }, fmtRelative(s.last_seen)), h("td", {}, action));
   }
+  const sessions = table(main, "#session-rows", {
+    url: () => "/api/settings/sessions?limit=50",
+    rows: (data) => data.sessions.map(sessionRow),
+    empty: "no sessions",
+  });
   main.querySelector("#logout-all").addEventListener("click", async () => {
     if (!(await confirmDialog({ title: "sign out everywhere", text: "Every browser and device (including this one) will be signed out.", confirm: "sign out everywhere", danger: true, typed: "SIGN OUT" }))) return;
     try {
@@ -335,11 +372,11 @@ export async function init(main) {
     system: () => loadSystem(),
     apikeys: async () => {
       renderSnippets();
-      await loadKeys();
+      await keys.reset();
     },
     models: () => loadModels(),
-    memory: () => loadMemory(),
-    security: () => loadSessions(),
+    memory: () => facts.reset(),
+    security: () => sessions.reset(),
     appearance: async () => showTheme(currentTheme()), // theme.js keeps it in sync with the server
     about: async () => {},
   };

@@ -3,6 +3,7 @@ import { api, clear, errorToast, h, icon, storage, toast } from "../core.js";
 import { DUPLEX_LABELS, DUPLEX_MODES, LiveClient, savedDuplex } from "../live-core.js";
 import { Orb } from "../orb.js";
 import { watchAction } from "../actions-ui.js";
+import { allPages, cursorParam } from "../pager.js";
 import { isTyping, register, withHint } from "../shortcuts.js";
 import { cameraSnapshot, pictureTray, wireDrop, wirePaste } from "../picture-tray.js";
 
@@ -54,9 +55,12 @@ export async function init(main, data) {
 
   // ---------------------------------------------------------- characters
   try {
-    const result = await api("/api/characters");
-    characters = result.characters;
-    const wanted = Number(new URLSearchParams(location.search).get("character")) || result.active_id;
+    let activeId = null;
+    characters = await allPages((cursor) => api(`/api/characters?limit=200${cursorParam(cursor)}`), (data) => {
+      activeId = data.active_id;
+      return data.characters;
+    });
+    const wanted = Number(new URLSearchParams(location.search).get("character")) || activeId;
     for (const c of characters) els.character.append(h("option", { value: String(c.id), selected: c.id === wanted }, c.name));
     applyCharacter(characters.find((c) => c.id === wanted) || characters[0]);
   } catch (err) {

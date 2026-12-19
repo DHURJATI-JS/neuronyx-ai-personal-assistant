@@ -78,7 +78,7 @@
     {% endcall %}
 
     {% call ui.window("history", "~/planner/plans", "activity-history") %}
-    <ul class="space-y-1 text-[12.5px]" id="plan-history"><li class="text-mute">loading&hellip;</li></ul>
+    <div class="max-h-[60vh] overflow-y-auto"><ul class="space-y-1 text-[12.5px]" id="plan-history"><li class="text-mute">loading&hellip;</li></ul></div>
     {% endcall %}
   </div>
 

@@ -2,6 +2,7 @@
 // installed) or attach your own picture (uploaded + malware-scanned into the workspace, or one already there).
 // Resolves { token, prompt } (FLUX), { fileId, name, relPath } (attached) or null. No innerHTML, no regex.
 import { JobStream, api, clear, errorToast, h, icon, modal } from "./core.js";
+import { cursorParam, pager } from "./pager.js";
 import { register } from "./shortcuts.js";
 
 const STYLES = ["soft gradient", "abstract waves", "watercolor", "geometric", "minimal paper texture", "night sky", "misty landscape", "bokeh lights"];
@@ -126,7 +127,8 @@ export function pickBackground({ kind = "pptx", seed = "" } = {}) {
   const uploadNote = h("p", { class: "text-[11.5px] text-mute" }, "It is uploaded to workspace/backgrounds and malware-scanned first. Only use pictures you have the rights to.");
   const library = h("div", { class: `nyx-pick-grid ${aspect === "slide" ? "is-slide" : "is-page"}`, role: "listbox", "aria-label": "your pictures" });
   const attachPane = h("div", { class: "space-y-2", hidden: true }, h("div", { class: "flex flex-wrap items-center gap-2" }, upload, file), uploadNote,
-    h("div", { class: "nyx-section-title !mb-1" }, "pictures in your workspace"), library);
+    h("div", { class: "nyx-section-title !mb-1" }, "pictures in your workspace"),
+    h("div", { class: "max-h-[46vh] overflow-y-auto" }, library)); // scrolls by itself: the dialog's buttons stay in view
   upload.addEventListener("click", () => file.click());
   file.addEventListener("change", async () => {
     const picked = file.files && file.files[0];
@@ -149,29 +151,31 @@ export function pickBackground({ kind = "pptx", seed = "" } = {}) {
       file.value = "";
     }
   });
-  let libraryLoaded = false;
-  async function loadLibrary() {
-    if (libraryLoaded) return;
-    libraryLoaded = true;
-    try {
-      const data = await api("/api/office/recent?kind=image&limit=60");
-      clear(library);
-      for (const item of data.files) {
-        const button = h("button", { type: "button", class: "nyx-pick-tile", role: "option", title: item.rel_path },
-          h("img", { src: `/api/files/preview?path=${encodeURIComponent(item.rel_path)}`, alt: item.name, loading: "lazy", decoding: "async" }),
-          h("span", { class: "nyx-pick-name" }, item.name));
-        const value = { fileId: item.id, name: item.name, relPath: item.rel_path };
-        button.addEventListener("click", () => select(button, value));
-        button.addEventListener("dblclick", () => {
-          select(button, value);
-          useButton.click();
-        });
-        library.append(button);
-      }
-      if (!data.files.length) library.append(h("p", { class: "text-[12px] text-mute" }, "no pictures yet - attach one above"));
-    } catch (err) {
-      library.append(h("p", { class: "text-bad" }, err.message));
+  let pictures = null;
+  function loadLibrary() {
+    if (pictures) return;
+    pictures = pager({
+      after: library,
+      load: (cursor, signal) => api(`/api/office/recent?kind=image&limit=40${cursorParam(cursor)}`, { signal }),
+      render: showPictures,
+    });
+    pictures.reset();
+  }
+  function showPictures(data, first) {
+    if (first) clear(library);
+    for (const item of data.files) {
+      const button = h("button", { type: "button", class: "nyx-pick-tile", role: "option", title: item.rel_path },
+        h("img", { src: `/api/files/preview?path=${encodeURIComponent(item.rel_path)}`, alt: item.name, loading: "lazy", decoding: "async" }),
+        h("span", { class: "nyx-pick-name" }, item.name));
+      const value = { fileId: item.id, name: item.name, relPath: item.rel_path };
+      button.addEventListener("click", () => select(button, value));
+      button.addEventListener("dblclick", () => {
+        select(button, value);
+        useButton.click();
+      });
+      library.append(button);
     }
+    if (!library.childElementCount) library.append(h("p", { class: "text-[12px] text-mute" }, "no pictures yet - attach one above"));
   }
 
   // ---------------------------------------------------------------- tabs
@@ -231,6 +235,7 @@ export function pickBackground({ kind = "pptx", seed = "" } = {}) {
   return done.then(() => {
     unbind();
     if (stream) stream.close();
+    if (pictures) pictures.destroy();
     return confirmed ? choice : null; // cancel / Esc / backdrop never count as a choice
   });
 }

@@ -5,6 +5,7 @@
 // API for the built-in browser: vault.open / unlock / isUnlocked / matches / reveal / offerSave / lock.
 // No innerHTML, no regex.
 import { api, clear, confirmDialog, copyText, errorToast, h, promptDialog, storage, toast } from "./core.js";
+import { allPages, cursorParam } from "./pager.js";
 
 const CHECK = "neuronyx-vault-v1";
 const ITERATIONS = 600000;
@@ -12,7 +13,7 @@ const AMBIGUOUS = new Set("Il1O0o|`'\"");
 const COMMON = ["password", "123456", "qwerty", "letmein", "welcome", "admin", "iloveyou", "monkey", "dragon", "football", "abc123", "111111", "000000", "passw0rd"];
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-const state = { key: null, entries: [], meta: null, timer: null, ui: null, opening: null };
+const state = { key: null, keyId: "", entries: [], meta: null, timer: null, ui: null, opening: null };
 
 // ------------------------------------------------------------------ crypto
 export function supported() {
@@ -63,6 +64,7 @@ function announce() {
 export function lock(reason = "") {
   const was = !!state.key;
   state.key = null;
+  state.keyId = "";
   state.entries = [];
   clearTimeout(state.timer);
   if (was) {
@@ -72,10 +74,34 @@ export function lock(reason = "") {
   if (state.ui) state.ui.render();
 }
 
-async function snapshot() {
-  const snap = await api("/api/vault");
+// is there a vault, and its settings (the entries are of no use while it is locked, so not a page of them)
+async function settings() {
+  const snap = await api("/api/vault?limit=1");
   state.meta = snap.meta;
   return snap;
+}
+
+// every entry (ciphertext): the first page, then the rest. ALL of them, or an error: a vault with logins missing must
+// never look complete. After a re-key on another device the next page is refused, so old and new never mix either.
+async function allEntries(first) {
+  try {
+    return await allPages((cursor) => (cursor ? api(`/api/vault/entries?limit=200${cursorParam(cursor)}`) : first),
+      (page) => page.entries, { max: Infinity });
+  } catch (err) {
+    throw err.status === 400 || err.status === 409 ? new Error("the vault was changed on another device meanwhile - try again") : err;
+  }
+}
+
+// Every write names the key it was made with (the vault's salt, which is public). If the master password was changed in
+// another tab or device since we unlocked, the server refuses: saved under the old key, nobody could open it again.
+async function write(path, method, body) {
+  try {
+    return await api(path, { method, body, headers: { "X-Vault-Key": state.keyId } });
+  } catch (err) {
+    if (err.status !== 412) throw err;
+    lock();
+    throw new Error("not saved: the master password was changed in another tab or device. Unlock again with the new one, then save");
+  }
 }
 
 async function createVault(password) {
@@ -85,6 +111,7 @@ async function createVault(password) {
   const snap = await api("/api/vault/setup", { method: "POST", body: { iterations: ITERATIONS, salt: b64(salt), check } });
   state.meta = snap.meta;
   state.key = key;
+  state.keyId = snap.meta.salt;
   state.entries = [];
   touch();
   announce();
@@ -101,18 +128,20 @@ async function keyFor(password, meta) {
 }
 
 async function unlockWith(password) {
-  const snap = await snapshot();
+  const snap = await api("/api/vault");
   if (!snap.configured) throw new Error("there is no vault yet");
   const key = await keyFor(password, snap.meta);
   const entries = [];
-  for (const row of snap.entries) {
+  for (const row of await allEntries(snap)) {
     try {
       entries.push({ id: row.id, data: await unseal(key, row) });
     } catch {
       entries.push({ id: row.id, data: null }); // damaged entry: listed so it can be deleted
     }
   }
+  state.meta = snap.meta;
   state.key = key;
+  state.keyId = snap.meta.salt;
   state.entries = entries;
   touch();
   announce();
@@ -135,11 +164,11 @@ async function saveEntry(data, id = null) {
   const value = { ...data, origin: originOf(data.origin) || data.origin || "", created: data.created || now, updated: now };
   const sealed = await seal(state.key, value);
   if (id) {
-    await api(`/api/vault/entries/${id}`, { method: "PUT", body: sealed });
+    await write(`/api/vault/entries/${id}`, "PUT", sealed);
     const entry = state.entries.find((e) => e.id === id);
     if (entry) entry.data = value;
   } else {
-    const row = await api("/api/vault/entries", { method: "POST", body: sealed });
+    const row = await write("/api/vault/entries", "POST", sealed);
     state.entries.push({ id: row.id, data: value });
     id = row.id;
   }
@@ -291,7 +320,7 @@ async function importEntries(list) {
     const now = new Date().toISOString();
     const chunk = fresh.slice(i, i + 200).map((item) => ({ ...item, created: now, updated: now }));
     const sealed = await Promise.all(chunk.map((item) => seal(state.key, item)));
-    const result = await api("/api/vault/entries/batch", { method: "POST", body: { entries: sealed } });
+    const result = await write("/api/vault/entries/batch", "POST", { entries: sealed });
     result.entries.forEach((row, k) => state.entries.push({ id: row.id, data: chunk[k] }));
   }
   touch();
@@ -306,9 +335,10 @@ async function changeMasterPassword(current, next) {
   const entries = [];
   for (const entry of state.entries) if (entry.data) entries.push({ id: entry.id, ...(await seal(key, entry.data)) });
   if (entries.length !== state.entries.length) throw new Error("delete the damaged entries first");
-  const snap = await api("/api/vault/rekey", { method: "POST", body: { iterations: ITERATIONS, salt: b64(salt), check, entries } });
+  const snap = await write("/api/vault/rekey", "POST", { iterations: ITERATIONS, salt: b64(salt), check, entries });
   state.meta = snap.meta;
   state.key = key;
+  state.keyId = snap.meta.salt;
   touch();
 }
 
@@ -543,8 +573,9 @@ function manager(filter = "") {
       }
     });
     const exportBackup = async () => {
-      const snap = await snapshot();
-      download("neuronyx-passwords-backup.json", JSON.stringify({ format: "neuronyx-vault-backup-1", meta: snap.meta, entries: snap.entries }, null, 1), "application/json");
+      const snap = await api("/api/vault");
+      const entries = await allEntries(snap);
+      download("neuronyx-passwords-backup.json", JSON.stringify({ format: "neuronyx-vault-backup-1", meta: snap.meta, entries }, null, 1), "application/json");
       toast("encrypted backup downloaded - it opens only with your master password", "ok", 3200);
     };
     const exportCsv = async () => {
@@ -626,7 +657,7 @@ function manager(filter = "") {
     clear(body);
     if (!supported()) return unsupportedView();
     if (!state.key) {
-      const snap = await snapshot().catch((err) => {
+      const snap = await settings().catch((err) => {
         errorToast(err);
         return { configured: true };
       });

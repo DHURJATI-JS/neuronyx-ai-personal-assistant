@@ -1,6 +1,7 @@
 // Mail: folders, reader, composer with autosave (server + localStorage), AI drafting/rewrite/smart replies.
 import { JobStream, api, clear, confirmDialog, copyText, csrfToken, debounce, errorToast, fmtTime, h, icon, storage, toast } from "../core.js";
 import { contextMenu } from "../contextmenu.js";
+import { cursorParam, pager } from "../pager.js";
 import { register } from "../shortcuts.js";
 
 export async function init(main, data) {
@@ -24,7 +25,8 @@ export async function init(main, data) {
     draftId: null,
     replyTo: null,
     dirty: false,
-    emails: [],
+    emails: [], // the rows of every page loaded so far
+    shown: { folder: data.folder || "inbox", q: "" }, // what those rows are: the next page has to ask for the same
     stream: null,
     placeholderTimer: null,
     disposed: false,
@@ -55,27 +57,63 @@ export async function init(main, data) {
     for (const btn of main.querySelectorAll("[data-folder]")) btn.classList.toggle("is-active", btn.dataset.folder === state.folder);
   }
 
-  async function loadList() {
-    markFolder();
-    const q = els.search.value.trim();
-    const res = await api(`/api/mail?folder=${state.folder}${q ? "&q=" + encodeURIComponent(q) : ""}`);
-    state.emails = res.emails;
-    clear(els.list);
-    for (const mail of res.emails) {
-      const who = state.folder === "inbox" ? mail.from : (mail.to || []).join(", ") || "(no recipient)";
-      const when = mail.received_at || mail.sent_at || mail.updated_at || mail.created_at;
-      els.list.append(h("li", { dataset: { mailId: String(mail.id) } }, h("button", {
-        type: "button",
-        class: `block w-full border-b border-line px-3 py-2 text-left hover:bg-panel2 ${mail.seen ? "" : "border-l-2 border-l-arch"}`,
-        onclick: () => open(mail),
-      },
+  const rowOf = (id) => els.list.querySelector(`li[data-mail-id="${id}"]`);
+
+  function paint(li, mail) {
+    const who = mail.folder === "inbox" ? mail.from : (mail.to || []).join(", ") || "(no recipient)";
+    const when = mail.received_at || mail.sent_at || mail.updated_at || mail.created_at;
+    const isOpen = state.current && state.current.id === mail.id;
+    const button = li.firstElementChild;
+    button.className = `block w-full border-b border-line px-3 py-2 text-left hover:bg-panel2 ${mail.seen ? "" : "border-l-2 border-l-arch"} ${isOpen ? "bg-panel3" : ""}`;
+    clear(button).append(
       h("div", { class: "flex items-center gap-2" }, h("span", { class: `min-w-0 flex-1 truncate ${mail.seen ? "text-dim" : "font-bold text-fg"}` }, who),
         mail.status === "failed" ? h("span", { class: "nyx-badge nyx-badge-bad" }, "failed") : null,
         h("span", { class: "shrink-0 text-[10.5px] text-mute" }, fmtTime(when))),
       h("div", { class: "truncate text-[12.5px]" }, mail.subject || "(no subject)"),
-      h("div", { class: "truncate text-[11.5px] text-mute" }, mail.snippet))));
-    }
-    if (!res.emails.length) els.list.append(h("li", { class: "p-4 text-center text-mute" }, state.folder === "inbox" ? "inbox is empty (sync to fetch mail)" : "nothing here"));
+      h("div", { class: "truncate text-[11.5px] text-mute" }, mail.snippet));
+  }
+
+  function mailRow(mail) {
+    const li = h("li", { dataset: { mailId: String(mail.id) } }, h("button", { type: "button", onclick: () => open(mail).catch(errorToast) }));
+    paint(li, mail);
+    return li;
+  }
+
+  function noteEmpty() {
+    if (state.emails.length || !list.done) return;
+    clear(els.list).append(h("li", { class: "p-4 text-center text-mute" }, state.shown.folder === "inbox" && !state.shown.q ? "inbox is empty (sync to fetch mail)" : "nothing here"));
+  }
+
+  const list = pager({
+    after: els.list,
+    load: (cursor, signal) => api(`/api/mail?folder=${state.shown.folder}${state.shown.q ? "&q=" + encodeURIComponent(state.shown.q) : ""}${cursorParam(cursor)}`, { signal }),
+    render: (page, first) => {
+      if (first) {
+        clear(els.list);
+        state.emails = [];
+      }
+      const known = new Set(state.emails.map((m) => m.id));
+      const fresh = page.emails.filter((m) => !known.has(m.id));
+      state.emails.push(...fresh);
+      els.list.append(...fresh.map(mailRow));
+      noteEmpty();
+    },
+  });
+
+  // another folder or search: from the top
+  function loadList() {
+    markFolder();
+    state.shown = { folder: state.folder, q: els.search.value.trim() };
+    els.list.parentElement.scrollTop = 0;
+    return list.reset();
+  }
+
+  // it is not in this folder any more: only its row goes, the pages loaded so far stay
+  function dropRow(id) {
+    state.emails = state.emails.filter((m) => m.id !== id);
+    const li = rowOf(id);
+    if (li) li.remove();
+    noteEmpty();
   }
 
   function show(which) {
@@ -90,7 +128,14 @@ export async function init(main, data) {
     const full = await api(`/api/mail/${mail.id}`);
     show("reader");
     state.current = full;
-    for (const li of els.list.querySelectorAll("li[data-mail-id]")) li.firstElementChild?.classList.toggle("bg-panel3", li.dataset.mailId === String(full.id));
+    const unread = !mail.seen;
+    mail.seen = true; // reading it marked it
+    const li = rowOf(full.id);
+    if (li) {
+      paint(li, mail);
+      li.scrollIntoView({ block: "nearest" });
+    }
+    for (const other of els.list.querySelectorAll("li[data-mail-id]")) other.firstElementChild.classList.toggle("bg-panel3", other === li);
     main.querySelector("#reader-subject").textContent = full.subject || "(no subject)";
     main.querySelector("#reader-from").textContent = full.from || "";
     main.querySelector("#reader-to").textContent = [...(full.to || []), ...(full.cc || [])].join(", ");
@@ -100,13 +145,14 @@ export async function init(main, data) {
     const actions = clear(main.querySelector("#reader-actions"));
     const btn = (name, label, fn, cls = "") => h("button", { class: `nyx-btn nyx-btn-sm ${cls}`, type: "button", onclick: fn }, icon(name, { size: 13 }), label);
     if (full.folder === "trash") {
-      actions.append(btn("restore-page", "restore", () => restore(full)), btn("delete-forever", "delete forever", () => destroy(full), "nyx-btn-danger"));
+      actions.append(btn("restore-page", "restore", () => restore(full).catch(errorToast)),
+        btn("delete-forever", "delete forever", () => destroy(full).catch(errorToast), "nyx-btn-danger"));
     } else {
       actions.append(btn("reply", "reply", () => reply(full, false)), btn("reply-arrow", "reply all", () => reply(full, true)));
       if (full.folder === "inbox") actions.append(btn("sparkling", "smart replies", () => smartReplies(full)));
-      actions.append(btn("trash", "trash", () => trash(full)));
+      actions.append(btn("trash", "trash", () => trash(full).catch(errorToast)));
     }
-    if (!mail.seen) loadStatus().catch(() => null);
+    if (unread) loadStatus().catch(() => null);
   }
 
   async function reply(mail, all) {
@@ -145,25 +191,28 @@ export async function init(main, data) {
   }
 
   async function trash(mail) {
-    await api(`/api/mail/${mail.id}/trash`, { method: "POST" }).catch(errorToast);
+    await api(`/api/mail/${mail.id}/trash`, { method: "POST" });
     toast("moved to trash", "ok");
     show("empty");
-    await Promise.all([loadList(), loadStatus()]);
+    dropRow(mail.id);
+    await loadStatus();
   }
 
   async function restore(mail) {
-    const restored = await api(`/api/mail/${mail.id}/restore`, { method: "POST" }).catch(errorToast);
-    if (restored) toast(`restored to ${restored.folder}`, "ok");
+    const restored = await api(`/api/mail/${mail.id}/restore`, { method: "POST" });
+    toast(`restored to ${restored.folder}`, "ok");
     show("empty");
-    await Promise.all([loadList(), loadStatus()]);
+    dropRow(mail.id);
+    await loadStatus();
   }
 
   async function destroy(mail) {
     const ok = await confirmDialog({ title: "delete forever", text: "This e-mail will be erased permanently. This cannot be undone.", confirm: "delete forever", danger: true, typed: "DELETE" });
     if (!ok) return;
-    await api(`/api/mail/${mail.id}?confirm=true`, { method: "DELETE" }).catch(errorToast);
+    await api(`/api/mail/${mail.id}?confirm=true`, { method: "DELETE" });
     show("empty");
-    await Promise.all([loadList(), loadStatus()]);
+    dropRow(mail.id);
+    await loadStatus();
   }
 
   // -------------------------------------------------- list menu (right click)
@@ -207,12 +256,13 @@ export async function init(main, data) {
     return mail ? mailItems(mail) : [];
   }, { title: (li) => (state.emails.find((m) => String(m.id) === li.dataset.mailId) || {}).subject || "(no subject)" });
 
-  function openRelative(delta) {
-    if (!state.emails.length) return;
-    const index = state.current ? state.emails.findIndex((m) => m.id === state.current.id) : -1;
+  async function openRelative(delta) {
+    const { current } = state;
+    const index = current ? state.emails.findIndex((m) => m.id === current.id) : -1;
+    if (index >= 0 && index + delta >= state.emails.length) await list.more(); // past the last loaded one: its next page
     const next = index < 0 ? 0 : Math.max(0, Math.min(state.emails.length - 1, index + delta));
-    if (index >= 0 && next === index) return;
-    open(state.emails[next]).catch(errorToast);
+    if (!state.emails.length || next === index || state.current !== current) return;
+    await open(state.emails[next]);
   }
 
   // -------------------------------------------------------------- composer
@@ -350,12 +400,14 @@ export async function init(main, data) {
     loadStatus().catch(() => null);
   });
   main.querySelector("#mail-discard").addEventListener("click", async () => {
-    if (state.draftId) await api(`/api/mail/${state.draftId}/trash`, { method: "POST" }).catch(() => null);
+    const { draftId } = state;
+    if (draftId) await api(`/api/mail/${draftId}/trash`, { method: "POST" }).catch(() => null);
     storage.remove(localKey());
     state.draftId = null;
     state.dirty = false;
     show("empty");
-    await Promise.all([loadList(), loadStatus()]);
+    if (draftId) dropRow(draftId);
+    await loadStatus();
   });
 
   // -------------------------------------------------------------------- AI
@@ -477,7 +529,7 @@ export async function init(main, data) {
         result: (r) => toast(`inbox synced: ${r.added} new`, "ok"),
         error: (d) => toast((d && d.error) || "sync failed", "error", 6000),
         end: () => {
-          if (state.folder === "inbox") loadList().catch(() => null);
+          if (state.folder === "inbox") list.refresh(); // new mail on top, still as many pages as before
           loadStatus().catch(() => null);
         },
       });
@@ -495,11 +547,11 @@ export async function init(main, data) {
   const reading = () => !!state.current && !els.reader.hidden;
   const offKeys = register("Mail", [
     { keys: "c", label: "compose", action: () => openComposer(null) },
-    { keys: "j", label: "next e-mail", action: () => openRelative(1) },
-    { keys: "k", label: "previous e-mail", action: () => openRelative(-1) },
+    { keys: "j", label: "next e-mail", action: () => openRelative(1).catch(errorToast) },
+    { keys: "k", label: "previous e-mail", action: () => openRelative(-1).catch(errorToast) },
     { keys: "r", label: "reply", when: () => reading() && state.current.folder !== "trash", action: () => reply(state.current, false) },
     { keys: "a", label: "reply all", when: () => reading() && state.current.folder !== "trash", action: () => reply(state.current, true) },
-    { keys: ["delete", "#"], label: "move the open e-mail to trash", when: () => reading() && state.current.folder !== "trash", action: () => trash(state.current) },
+    { keys: ["delete", "#"], label: "move the open e-mail to trash", when: () => reading() && state.current.folder !== "trash", action: () => trash(state.current).catch(errorToast) },
     { keys: "mod+enter", label: "send the e-mail being written", allowInInput: true, when: () => !els.composer.hidden, action: () => els.composer.requestSubmit() },
   ]);
   show("empty");

@@ -5,6 +5,7 @@ import { player } from "./player.js";
 import { pip } from "./pip.js";
 import { showAction, watchAction } from "./actions-ui.js";
 import { closeMenu, contextMenu } from "./contextmenu.js";
+import { cursorParam, pager } from "./pager.js";
 import * as shortcuts from "./shortcuts.js";
 import { startAppScreenshot } from "./screenshot.js";
 import { vault } from "./vault.js";
@@ -149,54 +150,88 @@ async function pollStatus() {
   }
 }
 
+const TOASTS = 8; // at once: a longer column would cover the page
 let lastNotification = core.storage.get("lastNotification", 0);
 async function pollNotifications() {
   if (!$("#nyx-bell")) return;
-  const data = await api(`/api/notifications?after=${lastNotification}&limit=20`);
+  const data = await api(`/api/notifications?after=${lastNotification}&limit=${TOASTS}`);
   const badge = $("#nyx-bell-count");
   badge.textContent = String(data.unread);
   badge.classList.toggle("hidden", !data.unread);
-  const fresh = data.items.filter((item) => item.id > lastNotification).reverse();
+  const fresh = data.items.filter((item) => !item.read).reverse(); // read: already seen in the list or in another tab
   for (const item of fresh) {
-    lastNotification = Math.max(lastNotification, item.id);
     const kind = item.kind === "error" ? "error" : item.kind === "success" ? "ok" : item.kind === "reminder" ? "warn" : "info";
     toast(`${item.title}${item.body ? " — " + item.body.slice(0, 140) : ""}`, kind, 7000);
     if (document.hidden && "Notification" in window && Notification.permission === "granted") {
       new Notification(item.title, { body: item.body.slice(0, 200), icon: "/static/img/logo.svg", tag: "nyx-" + item.id });
     }
   }
+  const others = data.unread - fresh.length;
+  if (data.next_cursor && others > 0) { // more came in than fit here: say so, the list has every one of them
+    const more = toast(`${others} more unread notification(s) - click to see them`, "info", 9000);
+    if (more) {
+      more.classList.add("cursor-pointer");
+      more.addEventListener("click", () => {
+        more.remove();
+        openNotifications();
+      });
+    }
+  }
+  if (!data.items.length) return;
+  lastNotification = Math.max(lastNotification, data.items[0].id);
   core.storage.set("lastNotification", lastNotification);
 }
 
+// upTo: the newest one on screen - what arrives in the meantime stays unread
+async function markAllRead(upTo) {
+  await api("/api/notifications/read", { method: "POST", body: { all: true, up_to: upTo } });
+  $("#nyx-bell-count").classList.add("hidden");
+}
+
 async function openNotifications() {
-  const data = await api("/api/notifications?limit=40");
-  const list = h("ul", { class: "max-h-[60vh] space-y-1.5 overflow-y-auto" });
-  if (!data.items.length) list.append(h("li", { class: "text-mute" }, "no notifications"));
-  const byId = new Map(data.items.map((item) => [String(item.id), item]));
+  const list = h("ul", { class: "space-y-1.5" }, h("li", { class: "text-mute" }, "loading…"));
+  const body = h("div", { class: "max-h-[60vh] overflow-y-auto" }, list);
+  const close = () => body.closest(".nyx-backdrop")?.querySelector(".nyx-btn-primary")?.click();
+  const byId = new Map();
+  let unseen = 0; // opening the list marks all of them as read: how many on the pages still to come were new
+  const feed = pager({
+    after: list,
+    load: (cursor, signal) => api(`/api/notifications?limit=40${cursorParam(cursor)}`, { signal }),
+    render: (data, first) => {
+      if (first) {
+        core.clear(list);
+        unseen = data.unread;
+        if (!data.items.length) list.append(h("li", { class: "text-mute" }, "no notifications"));
+        else if (data.unread) markAllRead(data.items[0].id).catch(console.debug);
+      }
+      for (const item of data.items) {
+        const isNew = first ? !item.read : unseen > 0;
+        if (isNew) unseen -= 1;
+        byId.set(String(item.id), item);
+        list.append(h("li", { class: `border-l-2 ${isNew ? "border-arch" : "border-line2 text-dim"} pl-2`, dataset: { noteId: String(item.id) } },
+          h("div", { class: "flex justify-between gap-2" }, h("strong", {}, item.title), h("span", { class: "text-[11px] text-mute" }, core.fmtRelative(item.created_at))),
+          item.body ? h("div", { class: "text-[12px] text-dim" }, item.body) : null,
+          item.link ? h("a", { href: item.link, class: "text-[11.5px]" }, "open →") : null));
+      }
+    },
+  });
   contextMenu(list, "li[data-note-id]", (li) => {
     const item = byId.get(li.dataset.noteId);
     if (!item) return [];
     return [
-      item.link ? { label: "open", icon: "opened-folder", action: () => {
-        document.querySelector(".nyx-backdrop .nyx-btn-primary")?.click();
-        navigate(item.link);
-      } } : null,
+      item.link ? { label: "open", icon: "opened-folder", action: () => navigate(item.link) } : null,
       item.link ? { label: "open in new tab", icon: "expand", href: item.link, newTab: true } : null,
       { label: "copy text", icon: "copy", action: () => core.copyText(`${item.title}${item.body ? "\n" + item.body : ""}`).then(() => toast("copied", "ok", 1200)) },
     ];
   });
-  for (const item of data.items) {
-    list.append(h("li", { class: `border-l-2 ${item.read ? "border-line2 text-dim" : "border-arch"} pl-2`, dataset: { noteId: String(item.id) } },
-      h("div", { class: "flex justify-between gap-2" }, h("strong", {}, item.title), h("span", { class: "text-[11px] text-mute" }, core.fmtRelative(item.created_at))),
-      item.body ? h("div", { class: "text-[12px] text-dim" }, item.body) : null,
-      item.link ? h("a", { href: item.link, class: "text-[11.5px]" }, "open →") : null));
-  }
   if ("Notification" in window && Notification.permission === "default") {
-    list.prepend(h("li", {}, h("button", { class: "nyx-btn nyx-btn-sm", onclick: () => Notification.requestPermission() }, "enable desktop notifications")));
+    body.prepend(h("button", { class: "nyx-btn nyx-btn-sm mb-1.5", type: "button", onclick: () => Notification.requestPermission() }, "enable desktop notifications"));
   }
-  await api("/api/notifications/read", { method: "POST", body: { all: true } }).catch(() => null);
-  $("#nyx-bell-count").classList.add("hidden");
-  await core.modal({ title: "notifications", body: list, actions: [{ label: "close", cls: "nyx-btn-primary" }] });
+  const closed = core.modal({ title: "notifications", body, actions: [{ label: "close", cls: "nyx-btn-primary" }] });
+  core.onLeave(close); // a link in the list leads to another page: the list goes with the old one
+  feed.reset();
+  await closed;
+  feed.destroy();
 }
 
 function hotkeys() {
@@ -212,6 +247,13 @@ function hotkeys() {
   });
 }
 
+// Lists of proposals have only titles and states: load the whole proposal when it is opened.
+export async function reviewAction(id) {
+  const action = await api(`/api/actions/${id}`);
+  if (action.status === "preparing") watchAction(action);
+  else showAction(action);
+}
+
 async function pendingActions() {
   if (!$("#nyx-bar")) return;
   try {
@@ -219,10 +261,13 @@ async function pendingActions() {
     const proposed = data.actions.filter((a) => a.status === "proposed");
     for (const action of data.actions.filter((a) => a.status === "preparing")) watchAction(action);
     if (proposed.length && document.getElementById("app-main")?.dataset.page !== "dashboard") {
-      const t = toast(`${proposed.length} AI proposal(s) waiting for your decision`, "warn", 9000);
+      const t = toast(`${proposed.length}${data.next_cursor ? "+" : ""} AI proposal(s) waiting for your decision`, "warn", 9000);
       if (t) {
         t.classList.add("cursor-pointer");
-        t.addEventListener("click", () => proposed.forEach((action) => showAction(action)));
+        t.addEventListener("click", async () => {
+          t.remove();
+          for (const action of proposed) await reviewAction(action.id).catch(core.errorToast);
+        });
       }
     }
   } catch (err) {
@@ -235,7 +280,7 @@ function shell() {
     await api("/api/auth/logout", { method: "POST" }).catch(() => null);
     location.assign("/login");
   });
-  $("#nyx-bell")?.addEventListener("click", () => openNotifications().catch(core.errorToast));
+  $("#nyx-bell")?.addEventListener("click", () => openNotifications());
   $("#nyx-shot")?.addEventListener("click", () => startAppScreenshot());
   $("#nyx-menu")?.addEventListener("click", () => $("#nyx-sidebar")?.classList.toggle("is-open"));
   startClock();
@@ -305,8 +350,7 @@ function shellMenus() {
   contextMenu(bar, "#nyx-bell", () => [
     { label: "show notifications", icon: "bell", action: () => openNotifications() },
     { label: "mark all as read", icon: "checked", action: async () => {
-      await api("/api/notifications/read", { method: "POST", body: { all: true } });
-      $("#nyx-bell-count").classList.add("hidden");
+      await markAllRead();
       toast("all caught up", "ok", 1200);
     } },
     { label: "clear read notifications", icon: "delete-forever", action: async () => {

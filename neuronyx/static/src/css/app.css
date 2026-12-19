@@ -138,6 +138,8 @@
   .nyx-btn-danger { @apply border-bad/60 bg-bad/10 text-bad hover:border-bad hover:bg-bad hover:text-void; }
   .nyx-btn-ok { @apply border-ok/60 bg-ok/10 text-ok hover:border-ok hover:bg-ok hover:text-void; }
   .nyx-btn-sm { @apply px-2 py-1 text-[11.5px]; }
+  .nyx-pager { @apply flex justify-center py-2; }  /* the "load more" row of pager.js */
+  .nyx-pager[hidden] { display: none; }
   .nyx-btn-icon { @apply h-8 w-8 p-0; }
   .nyx-input, .nyx-textarea, .nyx-select {
     @apply w-full border border-line2 bg-void/80 px-2.5 py-1.5 text-[13px] text-fg placeholder:text-mute

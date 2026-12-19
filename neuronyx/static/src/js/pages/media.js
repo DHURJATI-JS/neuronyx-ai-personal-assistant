@@ -2,10 +2,35 @@
 import { api, clear, confirmDialog, copyText, csrfToken, debounce, download, errorToast, fmtBytes, fmtDuration, h, icon, modal, toast } from "../core.js";
 import { player } from "../player.js";
 import { contextMenu, moreButton } from "../contextmenu.js";
+import { cursorParam, pager } from "../pager.js";
 import { register } from "../shortcuts.js";
 
 const VIDEO_WORDS = ["movie", "video", "film", "show", "episode", "clip", "series", "trailer", "documentary", "watch"];
 const AUDIO_WORDS = ["music", "song", "track", "playlist", "album", "listen", "tune"];
+const QUEUE_AHEAD = 5;
+
+// The player goes through the whole list, not just the pages on screen: when its queue runs low, the next page of the
+// list it was started from is added. Lives outside the page, like the player itself (playback survives navigation).
+let source = null; // { queue, query, cursor }
+
+async function topUpQueue() {
+  const from = source;
+  if (!from || !from.cursor || from.busy || player.queue !== from.queue || player.index < from.queue.length - QUEUE_AHEAD) return;
+  from.busy = true;
+  try {
+    const data = await api(`/api/media?${from.query}${cursorParam(from.cursor)}`);
+    const queued = new Set(from.queue.map((item) => item.id));
+    from.queue.push(...data.items.filter((item) => !queued.has(item.id)));
+    from.cursor = data.next_cursor;
+  } catch (err) {
+    console.debug("queue not extended", err); // the next track change tries again
+    return;
+  } finally {
+    from.busy = false;
+  }
+  topUpQueue();
+}
+player.onChange(topUpQueue);
 
 function uploadFile(url, file, onProgress) {
   return new Promise((resolve, reject) => {
@@ -48,7 +73,7 @@ export async function init(main, data) {
     dj: main.querySelector("#media-dj"),
     reason: main.querySelector("#media-dj-reason"),
   };
-  const state = { tab: data.tab || "audio", mood: "", items: [], picked: new Set() };
+  const state = { tab: data.tab || "audio", mood: "", items: [], query: "", cursor: null, picked: new Set() };
 
   // ------------------------------------------------------------- filters
   function markTab() {
@@ -64,16 +89,18 @@ export async function init(main, data) {
       els.category.append(h("option", { value: c.name, selected: c.name === current }, `${c.name} (${c.count})`));
       els.datalist.append(h("option", { value: c.name }));
     }
+    if (current && !f.categories.some((c) => c.name === current)) els.category.append(h("option", { value: current, selected: true }, current));
     clear(els.moods);
-    const moods = f.moods.length ? f.moods.map((m) => m.name) : [];
-    for (const mood of ["", ...moods.slice(0, 14)]) {
+    const moods = f.moods.slice(0, 14).map((m) => m.name);
+    if (state.mood && !moods.includes(state.mood)) moods.push(state.mood);
+    for (const mood of ["", ...moods]) {
       els.moods.append(h("button", {
         type: "button",
         class: `nyx-chip !py-0.5 ${state.mood === mood ? "is-memory" : ""}`,
         onclick: () => {
           state.mood = mood;
           loadFacets().catch(console.error);
-          loadItems().catch(errorToast);
+          list.reset();
         },
       }, mood || "any mood"));
     }
@@ -93,26 +120,47 @@ export async function init(main, data) {
     }
   }
 
-  async function loadItems() {
-    const params = new URLSearchParams({ kind: state.tab });
+  function query() {
+    const params = new URLSearchParams({ kind: state.tab, limit: "50" });
     if (els.category.value) params.set("category", els.category.value);
     if (state.mood) params.set("mood", state.mood);
     if (els.search.value.trim()) params.set("q", els.search.value.trim());
-    const res = await api(`/api/media?${params}`);
-    state.items = res.items;
-    clear(els.grid);
-    els.count.textContent = `${res.items.length} ${state.tab === "video" ? "video(s)" : "track(s)"}`;
-    for (const item of res.items) els.grid.append(card(item));
-    if (!res.items.length) {
-      els.grid.append(h("div", { class: "nyx-empty col-span-full" }, icon(state.tab === "video" ? "film-reel" : "musical-notes", { size: 40, color: "566373" }),
-        h("p", {}, "Nothing here yet. Upload music or videos you own — the AI DJ picks from them by category and mood.")));
-    }
+    return params.toString();
+  }
+
+  const list = pager({
+    after: els.grid,
+    load: (cursor, signal) => {
+      if (!cursor) state.query = query();
+      return api(`/api/media?${state.query}${cursorParam(cursor)}`, { signal });
+    },
+    render: (data, first) => {
+      if (first) {
+        state.items = [];
+        clear(els.grid);
+      }
+      state.items.push(...data.items);
+      state.cursor = data.next_cursor;
+      els.count.textContent = `${state.items.length}${state.cursor ? "+" : ""} ${state.tab === "video" ? "video(s)" : "track(s)"}`;
+      for (const item of data.items) els.grid.append(card(item));
+      if (!state.items.length) {
+        els.grid.append(h("div", { class: "nyx-empty col-span-full" }, icon(state.tab === "video" ? "film-reel" : "musical-notes", { size: 40, color: "566373" }),
+          h("p", {}, "Nothing here yet. Upload music or videos you own — the AI DJ picks from them by category and mood.")));
+      }
+    },
+  });
+  const reload = () => Promise.all([loadFacets(), list.refresh()]); // after a change: the place in the list stays
+
+  // play one item and go on with the list it is in (``queue``: another order of it, or only a part)
+  function playFrom(item, queue = state.items, cursor = state.cursor) {
+    source = { queue: [...queue], query: state.query, cursor };
+    player.play(item, { queue: source.queue });
   }
 
   function mediaItems(item) {
     const isCurrent = player.current && player.current.id === item.id && player.current.kind === item.kind;
     return [
-      { label: isCurrent ? "play / pause" : item.kind === "video" ? "watch" : "play", icon: "play", hint: isCurrent ? "space" : "", action: () => (isCurrent ? player.toggle() : player.play(item, { queue: state.items })) },
+      { label: isCurrent ? "play / pause" : item.kind === "video" ? "watch" : "play", icon: "play", hint: isCurrent ? "space" : "", action: () => (isCurrent ? player.toggle() : playFrom(item)) },
       { label: "play next", icon: "next", action: () => player.enqueue(item, { next: true }) },
       { label: "add to queue", icon: "plus-math", action: () => player.enqueue(item) },
       "-",
@@ -132,7 +180,7 @@ export async function init(main, data) {
           type: "button",
           class: "grid h-12 w-12 shrink-0 place-items-center border border-line2 bg-void hover:border-arch",
           "aria-label": `play ${item.title}`,
-          onclick: () => player.play(item, { queue: state.items }),
+          onclick: () => playFrom(item),
         }, icon(isVideo ? "circled-play" : "play", { size: 24, color: "3fb2ef" })),
         h("div", { class: "min-w-0 flex-1" },
           h("div", { class: "truncate font-bold", title: item.title }, item.title),
@@ -152,7 +200,14 @@ export async function init(main, data) {
     return item ? mediaItems(item) : [];
   }, { title: (el) => (state.items.find((i) => String(i.id) === el.dataset.mediaId) || {}).title || "media" });
 
-  async function edit(item) {
+  async function edit({ id }) {
+    let item;
+    try {
+      item = await api(`/api/media/${id}`); // the list shortens the description
+    } catch (err) {
+      errorToast(err);
+      return;
+    }
     const make = (name, value, attrs = {}) => {
       const input = h("input", { class: "nyx-input", name, ...attrs });
       input.value = value || "";
@@ -174,7 +229,7 @@ export async function init(main, data) {
         body: { title: value("title"), artist: value("artist"), category: value("category"), moods: value("moods").split(",").map((s) => s.trim()).filter(Boolean), tags: value("tags"), description: value("description") },
       });
       toast("details saved", "ok");
-      await Promise.all([loadFacets(), loadItems()]);
+      await reload();
     } catch (err) {
       errorToast(err);
     }
@@ -191,10 +246,10 @@ export async function init(main, data) {
           await api(`/api/media/${item.id}/restore`, { method: "POST" }).catch(errorToast);
           note.remove();
           toast("restored", "ok");
-          await Promise.all([loadFacets(), loadItems()]);
+          await reload();
         });
       }
-      await Promise.all([loadFacets(), loadItems()]);
+      await reload();
     } catch (err) {
       errorToast(err);
     }
@@ -249,7 +304,7 @@ export async function init(main, data) {
       els.upload.hidden = true;
       state.tab = item.kind;
       markTab();
-      await Promise.all([loadFacets(), loadItems()]);
+      await Promise.all([loadFacets(), list.reset()]); // the new one is at the top
     } catch (err) {
       els.error.textContent = err.message;
     } finally {
@@ -274,8 +329,8 @@ export async function init(main, data) {
         return;
       }
       els.reason.textContent = `▶ ${res.item.title}${res.item.artist ? " — " + res.item.artist : ""} · ${res.reason}`;
-      const queue = [res.item, ...state.items.filter((i) => i.id !== res.item.id && i.kind === res.item.kind)];
-      player.play(res.item, { queue });
+      if (res.item.kind === state.tab) playFrom(res.item, [res.item, ...state.items.filter((i) => i.id !== res.item.id)]);
+      else playFrom(res.item, [res.item], null);
     } catch (err) {
       errorToast(err);
     }
@@ -288,11 +343,11 @@ export async function init(main, data) {
       els.category.value = "";
       history.replaceState({}, "", `/media?tab=${state.tab}`);
       markTab();
-      Promise.all([loadFacets(), loadItems()]).catch(errorToast);
+      Promise.all([loadFacets(), list.reset()]).catch(errorToast);
     });
   }
-  els.category.addEventListener("change", () => loadItems().catch(errorToast));
-  els.search.addEventListener("input", debounce(() => loadItems().catch(errorToast), 250));
+  els.category.addEventListener("change", () => list.reset());
+  els.search.addEventListener("input", debounce(() => list.reset(), 250));
   markTab();
   const playing = () => !!player.current;
   // keys stay native on a focused button, link or slider (Space presses it, arrows move the volume)
@@ -301,7 +356,7 @@ export async function init(main, data) {
     return !(el && el !== document.body && el.closest && el.closest("button, a, input, select, textarea, summary, [role='button'], [role='slider']"));
   };
   const offKeys = register("Media", [
-    { keys: "space", label: "play / pause (starts the first item if nothing plays)", when: free, action: () => (playing() ? player.toggle() : state.items[0] && player.play(state.items[0], { queue: state.items })) },
+    { keys: "space", label: "play / pause (starts the first item if nothing plays)", when: free, action: () => (playing() ? player.toggle() : state.items[0] && playFrom(state.items[0])) },
     { keys: "arrowright", label: "forward 5 s", repeat: true, when: () => playing() && free(), action: () => player.seekBy(5) },
     { keys: "arrowleft", label: "back 5 s", repeat: true, when: () => playing() && free(), action: () => player.seekBy(-5) },
     { keys: "n", label: "next in queue", when: playing, action: () => player.next() },
@@ -310,7 +365,7 @@ export async function init(main, data) {
     { keys: "f", label: "expand / shrink the video", when: () => playing() && player.current.kind === "video", action: () => player.toggleExpand() },
     { keys: "u", label: "show the upload form", action: () => main.querySelector("#media-upload-toggle").click() },
   ]);
-  await Promise.all([loadFacets(), loadItems()]).catch(errorToast);
+  await Promise.all([loadFacets(), list.reset()]).catch(errorToast);
   return () => {
     offKeys();
     offMenu();

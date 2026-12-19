@@ -5,6 +5,7 @@ import { JobStream, api, errorToast, h, storage, toast } from "../core.js";
 import { DUPLEX_LABELS, DUPLEX_MODES, LiveClient, savedDuplex } from "../live-core.js";
 import { player } from "../player.js";
 import { watchAction } from "../actions-ui.js";
+import { allPages, cursorParam } from "../pager.js";
 import { isTyping, register } from "../shortcuts.js";
 
 const BLUE = 0x1793d1;
@@ -314,10 +315,13 @@ export async function init(main) {
 
   // ------------------------------------------------------------- data
   try {
-    const result = await api("/api/characters");
-    characters = result.characters;
-    for (const c of characters) els.character.append(h("option", { value: String(c.id), selected: c.id === result.active_id }, c.name));
-    setCharacter(characters.find((c) => c.id === result.active_id) || characters[0]);
+    let activeId = null;
+    characters = await allPages((cursor) => api(`/api/characters?limit=200${cursorParam(cursor)}`), (data) => {
+      activeId = data.active_id;
+      return data.characters;
+    });
+    for (const c of characters) els.character.append(h("option", { value: String(c.id), selected: c.id === activeId }, c.name));
+    setCharacter(characters.find((c) => c.id === activeId) || characters[0]);
   } catch (err) {
     errorToast(err, "characters");
   }

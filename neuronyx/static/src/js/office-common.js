@@ -3,6 +3,7 @@
 import { JobStream, api, clear, confirmDialog, copyText, errorToast, fmtBytes, fmtRelative, h, icon, modal, onLeave, promptDialog, toast } from "./core.js";
 import { contextMenu } from "./contextmenu.js";
 import { fluxStatus, pickBackground } from "./image-picker.js";
+import { cursorParam, pager } from "./pager.js";
 
 export const APP = { docx: "word", xlsx: "excel", csv: "excel", pptx: "slides" };
 export const KIND_LABEL = { docx: "Word document", xlsx: "spreadsheet", csv: "CSV table", pptx: "presentation" };
@@ -24,20 +25,25 @@ export function go(url) {
   link.remove();
 }
 
-export async function loadFileList(listEl, kind, currentId) {
-  const query = kind === "xlsx" ? "xlsx" : kind;
-  const data = await api(`/api/office/recent?kind=${query}&limit=100`);
-  clear(listEl);
-  for (const file of data.files) {
-    const active = file.id === currentId;
-    listEl.append(h("li", { dataset: { fileId: String(file.id), relPath: file.rel_path, name: file.name, kind: file.kind } }, h("a", {
-      href: `/office/${APP[file.kind]}/${file.id}`,
-      class: `flex items-center gap-2 px-2 py-1.5 no-underline ${active ? "bg-panel3 text-arch2" : "text-dim hover:bg-panel2 hover:text-fg"}`,
-      title: file.rel_path,
-    }, kindIcon(file.kind, 14), h("span", { class: "min-w-0 flex-1 truncate" }, file.name),
-      h("span", { class: "text-[10px] text-mute" }, fmtRelative(file.updated_at)))));
-  }
-  if (!data.files.length) listEl.append(h("li", { class: "p-2 text-mute" }, `no ${KIND_LABEL[kind]}s yet`));
+// The documents of one app, last edited first: a pager (reset() loads it, refresh() after a change).
+export function fileList(listEl, kind, currentId) {
+  return pager({
+    after: listEl,
+    load: (cursor, signal) => api(`/api/office/recent?kind=${kind}&limit=50${cursorParam(cursor)}`, { signal }),
+    render: (data, first) => {
+      if (first) clear(listEl);
+      for (const file of data.files) {
+        const active = file.id === currentId;
+        listEl.append(h("li", { dataset: { fileId: String(file.id), relPath: file.rel_path, name: file.name, kind: file.kind } }, h("a", {
+          href: `/office/${APP[file.kind]}/${file.id}`,
+          class: `flex items-center gap-2 px-2 py-1.5 no-underline ${active ? "bg-panel3 text-arch2" : "text-dim hover:bg-panel2 hover:text-fg"}`,
+          title: file.rel_path,
+        }, kindIcon(file.kind, 14), h("span", { class: "min-w-0 flex-1 truncate" }, file.name),
+          h("span", { class: "text-[10px] text-mute" }, fmtRelative(file.updated_at)))));
+      }
+      if (!listEl.childElementCount) listEl.append(h("li", { class: "p-2 text-mute" }, `no ${KIND_LABEL[kind]}s yet`));
+    },
+  });
 }
 
 export function wireNew(button, kind) {
@@ -71,34 +77,55 @@ export function setHeader(main, file) {
   download.href = `/api/office/files/${file.id}/download`;
 }
 
-export function renderVersions(listEl, file, versions, onRestored) {
-  clear(listEl);
-  for (const v of versions) {
-    const current = v.version === file.versions;
-    const restore = current ? null : h("button", {
-      class: "nyx-btn nyx-btn-ghost nyx-btn-sm !px-1.5", type: "button", title: `restore v${v.version}`,
-      onclick: async () => {
-        if (!(await confirmDialog({ title: `restore v${v.version}`, text: `Restore version ${v.version}? It is saved as a new version, so nothing is lost.`, confirm: "restore" }))) return;
-        try {
-          await api(`/api/office/files/${file.id}/versions/${v.version}/restore`, { method: "POST" });
-          toast(`restored v${v.version}`, "ok");
-          onRestored();
-        } catch (err) {
-          errorToast(err, "restore failed");
-        }
-      },
-    }, icon("restore-page", { size: 13 }));
-    const authorCls = v.author === "ai" ? "nyx-badge-arch" : v.author === "restore" ? "nyx-badge-warn" : "";
-    listEl.append(h("li", { class: `flex items-start gap-2 border-l-2 pl-2 ${current ? "border-arch" : "border-line2"}` },
-      h("div", { class: "min-w-0 flex-1" },
-        h("div", { class: "flex items-center gap-1.5" }, h("strong", { class: current ? "text-arch2" : "text-fg" }, `v${v.version}`),
-          h("span", { class: `nyx-badge ${authorCls}` }, v.author), h("span", { class: "text-[10.5px] text-mute" }, fmtRelative(v.created_at))),
-        h("div", { class: "truncate text-[11px] text-dim", title: v.note }, v.note || "—"),
-        h("div", { class: "text-[10px] text-mute" }, fmtBytes(v.size))),
-      h("a", { class: "nyx-btn nyx-btn-ghost nyx-btn-sm !px-1.5", href: `/api/office/files/${file.id}/versions/${v.version}/download`, download: "", "data-no-pjax": "", title: `download v${v.version}` }, icon("download", { size: 13 })),
-      restore));
-  }
-  if (!versions.length) listEl.append(h("li", { class: "text-mute" }, "no versions yet"));
+function versionRow(file, v, onRestored) {
+  const current = v.version === file.versions;
+  const restore = current ? null : h("button", {
+    class: "nyx-btn nyx-btn-ghost nyx-btn-sm !px-1.5", type: "button", title: `restore v${v.version}`,
+    onclick: async () => {
+      if (!(await confirmDialog({ title: `restore v${v.version}`, text: `Restore version ${v.version}? It is saved as a new version, so nothing is lost.`, confirm: "restore" }))) return;
+      try {
+        await api(`/api/office/files/${file.id}/versions/${v.version}/restore`, { method: "POST" });
+        toast(`restored v${v.version}`, "ok");
+        onRestored(file);
+      } catch (err) {
+        errorToast(err, "restore failed");
+      }
+    },
+  }, icon("restore-page", { size: 13 }));
+  const authorCls = v.author === "ai" ? "nyx-badge-arch" : v.author === "restore" ? "nyx-badge-warn" : "";
+  return h("li", { class: `flex items-start gap-2 border-l-2 pl-2 ${current ? "border-arch" : "border-line2"}` },
+    h("div", { class: "min-w-0 flex-1" },
+      h("div", { class: "flex items-center gap-1.5" }, h("strong", { class: current ? "text-arch2" : "text-fg" }, `v${v.version}`),
+        h("span", { class: `nyx-badge ${authorCls}` }, v.author), h("span", { class: "text-[10.5px] text-mute" }, fmtRelative(v.created_at))),
+      h("div", { class: "truncate text-[11px] text-dim", title: v.note }, v.note || "—"),
+      h("div", { class: "text-[10px] text-mute" }, fmtBytes(v.size))),
+    h("a", { class: "nyx-btn nyx-btn-ghost nyx-btn-sm !px-1.5", href: `/api/office/files/${file.id}/versions/${v.version}/download`, download: "", "data-no-pjax": "", title: `download v${v.version}` }, icon("download", { size: 13 })),
+    restore);
+}
+
+// The versions panel. show() takes the answer of GET /api/office/files/{id}: the newest versions come with it.
+export function versionList(listEl, onRestored) {
+  let file = null;
+  let newest = null;
+  const list = pager({
+    after: listEl,
+    auto: false, // another card sits below: the list grows only when asked to
+    label: "older versions",
+    load: (cursor, signal) => (cursor ? api(`/api/office/files/${file.id}/versions?limit=50${cursorParam(cursor)}`, { signal }) : newest),
+    render: (data, first) => {
+      if (first) clear(listEl);
+      for (const v of data.versions) listEl.append(versionRow(file, v, onRestored));
+      if (!listEl.childElementCount) listEl.append(h("li", { class: "text-mute" }, "no versions yet"));
+    },
+  });
+  return {
+    show(result) {
+      const sameFile = !!file && file.id === result.file.id;
+      file = result.file;
+      newest = { versions: result.versions, next_cursor: result.versions_next_cursor };
+      return sameFile ? list.refresh() : list.reset();
+    },
+  };
 }
 
 function statusLine(box, text, cls = "text-dim") {
